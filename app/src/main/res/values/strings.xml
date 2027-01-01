@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bloom</string>
+    <string name="accessibility_service_label">Bloom Foreground Detector</string>
+    <string name="accessibility_service_description">Detects the active foreground app package name so Bloom can show your real-time Discord Rich Presence. Does not read screen text or passwords.</string>
+    <string name="notification_listener_label">Bloom Media Detector</string>
+    <string name="notification_channel_name">Bloom Presence</string>
+    <string name="notification_channel_desc">Persistent status notification while Bloom broadcasts your Discord Rich Presence.</string>
+</resources>

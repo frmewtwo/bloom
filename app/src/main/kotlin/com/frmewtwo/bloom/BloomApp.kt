@@ -1,0 +1,26 @@
+package com.frmewtwo.bloom
+
+import android.app.Application
+import com.frmewtwo.bloom.artwork.ArtworkPipeline
+import com.frmewtwo.bloom.data.api.BloomApiClient
+import com.frmewtwo.bloom.data.db.BloomDatabase
+import com.frmewtwo.bloom.data.prefs.BloomPreferences
+
+class BloomApp : Application() {
+    lateinit var preferences: BloomPreferences
+        private set
+    lateinit var database: BloomDatabase
+        private set
+    lateinit var apiClient: BloomApiClient
+        private set
+    lateinit var artworkPipeline: ArtworkPipeline
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        preferences = BloomPreferences(this)
+        database = BloomDatabase.getInstance(this)
+        apiClient = BloomApiClient()
+        artworkPipeline = ArtworkPipeline(this, database.artworkCacheDao(), apiClient)
+    }
+}

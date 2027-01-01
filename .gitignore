@@ -1,0 +1,27 @@
+# Gradle & Kotlin
+.gradle/
+.kotlin/
+build/
+**/build/
+*.iml
+
+# Android Studio / IDEA
+.idea/
+local.properties
+*.jks
+*.keystore
+
+# Native CMake build artifacts
+.cxx/
+**/.cxx/
+.externalNativeBuild/
+
+# Captures & logs
+captures/
+*.hprof
+*.log
+hs_err_pid*
+
+# OS junk
+.DS_Store
+Thumbs.db

@@ -1,0 +1,104 @@
+package com.frmewtwo.bloom.engine
+
+import android.graphics.Bitmap
+import android.net.Uri
+import com.frmewtwo.bloom.brand.BloomPresence
+import com.frmewtwo.bloom.discord.ActivityVerb
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class ActiveMediaEvent(
+    val candidate: MediaSessionCandidate,
+    val artworkBitmap: Bitmap? = null,
+    val artworkUri: Uri? = null,
+)
+
+data class LiveDiagnostics(
+    val sdkMode: String = "Direct RPC",
+    val connectionStatus: String = "idle",
+    val authState: String = "signed_out",
+    val lastClientResult: String = "none",
+    val lastLargeImage: String = "",
+    val lastSmallImage: String = "",
+    val activeDetectorSource: String = "idle",
+    val activeMediaSessionCount: Int = 0,
+    val lastApiStatus: String = "idle",
+    val lastTeardownEvent: String = "none",
+    val lastNativeError: String = "",
+)
+
+data class LivePresenceSnapshot(
+    val connectionState: BloomPresence = BloomPresence.Idle,
+    val isBroadcasting: Boolean = false,
+    val title: String = "Ready to bloom",
+    val subtitle: String = "Tap Go Live to share activity",
+    val verb: ActivityVerb = ActivityVerb.PLAYING,
+    val largeImageUrl: String = "",
+    val smallImageUrl: String = "",
+    val startEpochSec: Long = 0L,
+    val endEpochSec: Long = 0L,
+    val sourcePackage: String = "",
+    val diagnostics: LiveDiagnostics = LiveDiagnostics(),
+)
+
+/**
+ * In-process event bus linking AccessibilityService, NotificationListenerService,
+ * BloomService, and Compose UI.
+ */
+object EngineBus {
+    private val _a11yConnected = MutableStateFlow(false)
+    val a11yConnected: StateFlow<Boolean> = _a11yConnected.asStateFlow()
+
+    private val _nlsConnected = MutableStateFlow(false)
+    val nlsConnected: StateFlow<Boolean> = _nlsConnected.asStateFlow()
+
+    private val _foregroundCandidate = MutableStateFlow<String?>(null)
+    val foregroundCandidate: StateFlow<String?> = _foregroundCandidate.asStateFlow()
+
+    private val _notificationMedia = MutableStateFlow<Map<String, ActiveMediaEvent>>(emptyMap())
+    val notificationMedia: StateFlow<Map<String, ActiveMediaEvent>> = _notificationMedia.asStateFlow()
+
+    private val _mediaRefreshSeq = MutableStateFlow(0L)
+    val mediaRefreshSeq: StateFlow<Long> = _mediaRefreshSeq.asStateFlow()
+
+    private val _snapshot = MutableStateFlow(LivePresenceSnapshot())
+    val snapshot: StateFlow<LivePresenceSnapshot> = _snapshot.asStateFlow()
+
+    fun setA11yConnected(connected: Boolean) {
+        _a11yConnected.value = connected
+    }
+
+    fun setNlsConnected(connected: Boolean) {
+        _nlsConnected.value = connected
+    }
+
+    fun emitForegroundCandidate(packageName: String?) {
+        _foregroundCandidate.value = packageName
+    }
+
+    fun triggerMediaRefresh() {
+        _mediaRefreshSeq.value = _mediaRefreshSeq.value + 1L
+    }
+
+    fun putNotificationMedia(key: String, event: ActiveMediaEvent) {
+        val next = _notificationMedia.value.toMutableMap()
+        next[key] = event
+        _notificationMedia.value = next
+    }
+
+    fun removeNotificationMedia(key: String) {
+        if (key !in _notificationMedia.value) return
+        val next = _notificationMedia.value.toMutableMap()
+        next.remove(key)
+        _notificationMedia.value = next
+    }
+
+    fun clearNotificationMedia() {
+        _notificationMedia.value = emptyMap()
+    }
+
+    fun updateSnapshot(transform: (LivePresenceSnapshot) -> LivePresenceSnapshot) {
+        _snapshot.value = transform(_snapshot.value)
+    }
+}

@@ -1,0 +1,1 @@
+<resources><style name="Theme.Bloom.Starting" parent="Theme.SplashScreen"><item name="windowSplashScreenBackground">@color/bloom_ink</item><item name="windowSplashScreenAnimatedIcon">@drawable/ic_bloom_splash</item><item name="windowSplashScreenAnimationDuration">630</item><item name="postSplashScreenTheme">@style/Theme.Bloom</item></style></resources>
