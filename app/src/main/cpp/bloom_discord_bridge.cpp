@@ -19,19 +19,26 @@
 
 namespace {
 
-// CRITICAL: Two separate locks prevent self-deadlock when Discord SDK invokes callbacks
-// synchronously inside discordpp::RunCallbacks()!
+// Two strictly separated locks so synchronous callbacks inside RunCallbacks()
+// can NEVER self-deadlock:
 //  - g_sdk_mutex: serializes SDK entry points (NEVER acquired inside callbacks!).
 //  - g_state_mutex: guards plain string/struct fields (NEVER held across SDK calls!).
 std::mutex g_sdk_mutex;
 std::mutex g_state_mutex;
 
-std::unique_ptr<discordpp::Client> g_client;
+// Single persistent Discord client alive for the lifetime of BloomService.
+// NEVER Disconnect() or reset() on Pause, Stop, or mode switch!
+std::shared_ptr<discordpp::Client> g_client;
 
 // 0=Disconnected, 1=Connecting, 2=Connected, 3=Ready, 4=Reconnecting, 5=Disconnecting, 6=HttpWait
 std::atomic<int> g_status{static_cast<int>(discordpp::Client::Status::Disconnected)};
 std::atomic<bool> g_direct_rpc_mode{true};
 std::atomic<bool> g_direct_rpc_active{false};
+std::atomic<bool> g_oauth_authenticated{false};
+std::atomic<bool> g_paused{true};
+std::atomic<bool> g_shutting_down{false};
+std::atomic<int64_t> g_generation{0};
+
 std::atomic<int> g_last_result_error_type{0};
 std::atomic<int> g_last_result_error_code{0};
 std::atomic<int> g_last_update_seq{0};
@@ -49,7 +56,7 @@ std::string g_auth_state = "signed_out";
 std::string g_access_token;
 std::string g_refresh_token;
 
-// Pending token exchange handoff (set inside Authorize callback, consumed outside callback)
+// Deferred OAuth steps (set inside callback, executed outside callback)
 std::string g_pending_auth_code;
 std::string g_pending_redirect_uri;
 std::string g_pending_verifier;
@@ -180,7 +187,7 @@ void attach_status_callback(discordpp::Client& client) {
 }
 
 void process_pending_oauth_steps_locked() {
-    if (!g_client) return;
+    if (!g_client || g_shutting_down.load()) return;
 
     if (g_has_pending_token_exchange.exchange(false)) {
         std::string code;
@@ -232,6 +239,7 @@ void process_pending_oauth_steps_locked() {
                     g_last_error.clear();
                     g_auth_state = "signed_in";
                 }
+                g_oauth_authenticated.store(true);
                 g_expires_in_sec.store(expires_in);
                 g_pending_update_token_type.store(static_cast<int>(token_type));
                 g_has_pending_token_update.store(true);
@@ -262,6 +270,7 @@ void process_pending_oauth_steps_locked() {
                     }
                 }
                 if (upd_result.Successful()) {
+                    g_oauth_authenticated.store(true);
                     g_status.store(static_cast<int>(discordpp::Client::Status::Connecting));
                 }
                 g_auth_seq.fetch_add(1);
@@ -309,8 +318,7 @@ discordpp::Activity build_activity(
     if (!safe_details.empty()) activity.SetDetails(safe_details);
     if (!safe_state.empty()) activity.SetState(safe_state);
 
-    // CRITICAL FIX for broken `?` artwork:
-    // NEVER set ActivityAssets (or large_text / small_text) unless a verified https:// URL <= 128 chars exists.
+    // NEVER attach ActivityAssets unless a verified https:// URL (<= 128 chars) is present.
     const bool has_lg = is_valid_https_image_url(large_image);
     const bool has_sm = is_valid_https_image_url(small_image);
     if (has_lg || has_sm) {
@@ -351,6 +359,7 @@ discordpp::Activity build_activity(
     return activity;
 }
 
+// Reuses the single persistent client when possible; only recreates on appId or auth-mode change.
 void ensure_client_locked(uint64_t app_id, bool oauth_mode) {
     const bool mode_changed = (g_direct_rpc_mode.load() == oauth_mode);
     if (g_client && g_app_id.load() == app_id && !mode_changed) {
@@ -358,14 +367,18 @@ void ensure_client_locked(uint64_t app_id, bool oauth_mode) {
     }
     if (g_client) {
         g_client->ClearRichPresence();
-        flush_callbacks_locked(4, 25);
-        g_client->Disconnect();
+        flush_callbacks_locked(6, 35);
+        if (g_oauth_authenticated.load()) {
+            g_client->Disconnect();
+            g_oauth_authenticated.store(false);
+        }
         g_client.reset();
         g_has_last_activity = false;
     }
+    g_shutting_down.store(false);
     g_app_id.store(app_id);
     g_direct_rpc_mode.store(!oauth_mode);
-    g_client = std::make_unique<discordpp::Client>();
+    g_client = std::make_shared<discordpp::Client>();
     g_client->SetApplicationId(app_id);
     attach_status_callback(*g_client);
 }
@@ -382,15 +395,18 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeInitDirectRpc(
     ensure_client_locked(static_cast<uint64_t>(appId), /*oauth_mode=*/false);
     g_direct_rpc_mode.store(true);
     g_direct_rpc_active.store(true);
+    g_oauth_authenticated.store(false);
+    g_shutting_down.store(false);
+    g_paused.store(false);
     g_has_last_activity = false;
     g_status.store(static_cast<int>(discordpp::Client::Status::Connected));
     {
         std::lock_guard<std::mutex> slock(g_state_mutex);
         g_last_error.clear();
-        g_last_result_text = "Direct RPC ready (no Connect() gate)";
+        g_last_result_text = "Direct RPC persistent client ready";
     }
     discordpp::RunCallbacks();
-    LOGI("Initialized Direct RPC client for appId=%llu", static_cast<unsigned long long>(appId));
+    LOGI("Initialized persistent Direct RPC client for appId=%llu", static_cast<unsigned long long>(appId));
     return JNI_TRUE;
 }
 
@@ -405,6 +421,8 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeInitOAuthWithToken(
     ensure_client_locked(static_cast<uint64_t>(appId), /*oauth_mode=*/true);
     g_direct_rpc_mode.store(false);
     g_direct_rpc_active.store(false);
+    g_shutting_down.store(false);
+    g_paused.store(false);
     {
         std::lock_guard<std::mutex> slock(g_state_mutex);
         g_access_token = token;
@@ -431,7 +449,10 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeInitOAuthWithToken(
                     g_last_error.clear();
                 }
             }
-            if (!result.Successful()) {
+            if (result.Successful()) {
+                g_oauth_authenticated.store(true);
+            } else {
+                g_oauth_authenticated.store(false);
                 g_status.store(static_cast<int>(discordpp::Client::Status::Disconnected));
             }
             g_auth_seq.fetch_add(1);
@@ -449,6 +470,7 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeStartOAuth(
     ensure_client_locked(static_cast<uint64_t>(appId), /*oauth_mode=*/true);
     g_direct_rpc_mode.store(false);
     g_direct_rpc_active.store(false);
+    g_shutting_down.store(false);
 
     auto verifier = g_client->CreateAuthorizationCodeVerifier();
     const std::string captured_verifier = verifier.Verifier();
@@ -543,6 +565,7 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeRefreshToken(
                 g_last_result_text = formatted;
                 g_auth_state = "signed_in";
             }
+            g_oauth_authenticated.store(true);
             g_expires_in_sec.store(expires_in);
             g_pending_update_token_type.store(static_cast<int>(token_type));
             g_has_pending_token_update.store(true);
@@ -557,6 +580,8 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeSignOut(
     JNIEnv* env, jobject, jlong appId, jstring jAccessToken
 ) {
     const std::string token = jstring_to_std(env, jAccessToken);
+    g_paused.store(true);
+    g_generation.fetch_add(1);
     std::lock_guard<std::mutex> lock(g_sdk_mutex);
     if (g_client && !token.empty()) {
         g_client->RevokeToken(static_cast<uint64_t>(appId), token, [](discordpp::ClientResult) {});
@@ -564,8 +589,10 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeSignOut(
     }
     if (g_client) {
         g_client->ClearRichPresence();
-        flush_callbacks_locked(8, 35);
-        g_client->Disconnect();
+        flush_callbacks_locked(12, 35);
+        if (g_oauth_authenticated.load()) {
+            g_client->Disconnect();
+        }
         g_client.reset();
     }
     {
@@ -576,6 +603,7 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeSignOut(
         g_auth_state = "signed_out";
         g_last_teardown = "oauth_sign_out";
     }
+    g_oauth_authenticated.store(false);
     g_expires_in_sec.store(0);
     g_direct_rpc_active.store(false);
     g_has_last_activity = false;
@@ -584,9 +612,90 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeSignOut(
     return JNI_TRUE;
 }
 
+/**
+ * Starts a new active generation (for mode switches / Resume).
+ * Clears g_paused and g_has_last_activity so the next payload always sends cleanly.
+ */
+JNIEXPORT jlong JNICALL
+Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeBeginGeneration(JNIEnv*, jobject) {
+    const int64_t next_gen = g_generation.fetch_add(1) + 1;
+    g_paused.store(false);
+    std::lock_guard<std::mutex> lock(g_sdk_mutex);
+    g_has_last_activity = false;
+    return static_cast<jlong>(next_gen);
+}
+
+/**
+ * Pause / Stop / RpcMode.NONE:
+ *  1. Atomically sets g_paused = true and increments g_generation FIRST so no queued update slips through.
+ *  2. Calls ClearRichPresence() once unconditionally on the persistent client.
+ *  3. NEVER calls Disconnect() or g_client.reset() — keeps the client & RunCallbacks() pump alive
+ *     so Binder IPC flushes the clear frame cleanly to Discord Android!
+ */
+JNIEXPORT jboolean JNICALL
+Java_com_frmewtwo_bloom_discord_DiscordBridge_nativePauseAndClear(
+    JNIEnv* env, jobject, jstring jReason
+) {
+    const std::string reason = jstring_to_std(env, jReason);
+    g_paused.store(true);
+    g_generation.fetch_add(1);
+
+    std::lock_guard<std::mutex> lock(g_sdk_mutex);
+    if (g_client) {
+        g_client->ClearRichPresence();
+        g_has_last_activity = false;
+        // Kick a few callback ticks right away; the continuous 35ms pump keeps flushing afterwards.
+        flush_callbacks_locked(6, 30);
+    }
+    {
+        std::lock_guard<std::mutex> slock(g_state_mutex);
+        g_last_teardown = reason.empty() ? "pause_and_clear" : reason;
+        g_last_result_text = "Cleared (client kept alive)";
+    }
+    LOGI("ClearRichPresence (persistent client kept alive, reason=%s)", reason.c_str());
+    return JNI_TRUE;
+}
+
+/**
+ * Full teardown strictly for BloomService.onDestroy():
+ *  g_shutting_down=true -> ClearRichPresence() -> 900ms RunCallbacks() flush ->
+ *  Disconnect() ONLY if OAuth-authenticated -> g_client.reset().
+ */
+JNIEXPORT jboolean JNICALL
+Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeShutdown(
+    JNIEnv* env, jobject, jstring jReason
+) {
+    const std::string reason = jstring_to_std(env, jReason);
+    g_shutting_down.store(true);
+    g_paused.store(true);
+    g_generation.fetch_add(1);
+
+    std::lock_guard<std::mutex> lock(g_sdk_mutex);
+    if (g_client) {
+        g_client->ClearRichPresence();
+        g_has_last_activity = false;
+        // 25 * 36 ms = 900 ms flush before tearing down
+        flush_callbacks_locked(25, 36);
+        if (g_oauth_authenticated.load()) {
+            g_client->Disconnect();
+            g_oauth_authenticated.store(false);
+        }
+        g_client.reset();
+    }
+    g_direct_rpc_active.store(false);
+    g_status.store(static_cast<int>(discordpp::Client::Status::Disconnected));
+    {
+        std::lock_guard<std::mutex> slock(g_state_mutex);
+        g_last_teardown = reason.empty() ? "shutdown" : reason;
+    }
+    LOGI("Shutdown Discord client (reason=%s)", reason.c_str());
+    return JNI_TRUE;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeUpdatePresence(
     JNIEnv* env, jobject,
+    jlong expectedGeneration,
     jstring jName, jint typeInt, jint statusDisplayTypeInt,
     jstring jDetails, jstring jState,
     jstring jLargeImage, jstring jLargeText,
@@ -595,6 +704,11 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeUpdatePresence(
     jstring jBtn1Label, jstring jBtn1Url,
     jstring jBtn2Label, jstring jBtn2Url
 ) {
+    // Drop stale/paused updates immediately before touching the SDK.
+    if (g_shutting_down.load() || g_paused.load() || expectedGeneration != g_generation.load()) {
+        return 2; // dropped stale generation
+    }
+
     const auto activity = build_activity(
         g_app_id.load(),
         jstring_to_std(env, jName),
@@ -615,15 +729,13 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeUpdatePresence(
     );
 
     std::lock_guard<std::mutex> lock(g_sdk_mutex);
-    if (!g_client) {
-        std::lock_guard<std::mutex> slock(g_state_mutex);
-        g_last_error = "client_not_initialized";
-        g_last_result_text = "ClientNotReady: client not initialized";
-        return -1;
+    if (!g_client || g_shutting_down.load() || g_paused.load() || expectedGeneration != g_generation.load()) {
+        return 2; // dropped stale generation
     }
 
+    // Strict semantic diffing: never re-send identical activities.
     if (g_has_last_activity && g_last_activity.Equals(activity)) {
-        return 1; // identical payload
+        return 1;
     }
 
     g_last_activity = activity;
@@ -652,6 +764,8 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeForceTestPresence(
         g_direct_rpc_active.store(true);
         g_status.store(static_cast<int>(discordpp::Client::Status::Connected));
     }
+    g_paused.store(false);
+    g_generation.fetch_add(1);
 
     const int64_t now_sec = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
@@ -681,47 +795,12 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeForceTestPresence(
     g_client->UpdateRichPresence(activity, [](discordpp::ClientResult result) {
         record_rpc_result(result);
     });
-    flush_callbacks_locked(8, 45);
-    return JNI_TRUE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeClearOnly(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lock(g_sdk_mutex);
-    if (!g_client) return JNI_FALSE;
-    g_client->ClearRichPresence();
-    g_has_last_activity = false;
-    flush_callbacks_locked(6, 35);
-    return JNI_TRUE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeClearAndDisconnect(
-    JNIEnv* env, jobject, jstring jReason
-) {
-    const std::string reason = jstring_to_std(env, jReason);
-    std::lock_guard<std::mutex> lock(g_sdk_mutex);
-    if (g_client) {
-        // Unconditional clear (NO g_ready or connected gate!)
-        g_client->ClearRichPresence();
-        flush_callbacks_locked(10, 40);
-        g_client->Disconnect();
-        g_client.reset();
-    }
-    g_has_last_activity = false;
-    g_direct_rpc_active.store(false);
-    g_status.store(static_cast<int>(discordpp::Client::Status::Disconnected));
-    {
-        std::lock_guard<std::mutex> slock(g_state_mutex);
-        g_last_teardown = reason.empty() ? "stopSharing" : reason;
-    }
-    LOGI("Cleared & disconnected Discord client (reason=%s)", reason.c_str());
+    flush_callbacks_locked(8, 35);
     return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
 Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeRunCallbacks(JNIEnv*, jobject) {
-    // Non-blocking try_lock keeps pump resilient if another SDK call is sleeping in flush
     std::unique_lock<std::mutex> lock(g_sdk_mutex, std::try_to_lock);
     if (!lock.owns_lock() || !g_client) return;
     process_pending_oauth_steps_locked();
@@ -733,6 +812,12 @@ JNIEXPORT jint JNICALL Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeGetSt
 }
 JNIEXPORT jboolean JNICALL Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeIsDirectRpcActive(JNIEnv*, jobject) {
     return static_cast<jboolean>(g_direct_rpc_mode.load() && g_direct_rpc_active.load());
+}
+JNIEXPORT jboolean JNICALL Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeIsPaused(JNIEnv*, jobject) {
+    return static_cast<jboolean>(g_paused.load());
+}
+JNIEXPORT jlong JNICALL Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeGetGeneration(JNIEnv*, jobject) {
+    return static_cast<jlong>(g_generation.load());
 }
 JNIEXPORT jint JNICALL Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeGetLastResultCode(JNIEnv*, jobject) {
     return static_cast<jint>(g_last_result_error_code.load());

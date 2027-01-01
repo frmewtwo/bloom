@@ -22,83 +22,87 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.frmewtwo.bloom.data.prefs.ThemeMode
 
-// Neutral graphite + single muted slate-periwinkle accent. No loud neon/pink/purple tokens.
-private val GraphiteDarkScheme = darkColorScheme(
-    primary = Color(0xFFB4C6E4),
-    onPrimary = Color(0xFF1A2A40),
-    primaryContainer = Color(0xFF283548),
-    onPrimaryContainer = Color(0xFFDCE6F7),
-    secondary = Color(0xFFBDC3CE),
-    onSecondary = Color(0xFF23272E),
-    secondaryContainer = Color(0xFF2B2F37),
-    onSecondaryContainer = Color(0xFFDDE2EB),
-    tertiary = Color(0xFFA7C4B5),
-    onTertiary = Color(0xFF183024),
-    tertiaryContainer = Color(0xFF23362D),
-    onTertiaryContainer = Color(0xFFD1E5DA),
-    background = Color(0xFF111214),
-    onBackground = Color(0xFFE6E8EC),
-    surface = Color(0xFF111214),
-    onSurface = Color(0xFFE6E8EC),
-    surfaceVariant = Color(0xFF26292E),
-    onSurfaceVariant = Color(0xFF9EA4AE),
-    surfaceContainerLowest = Color(0xFF0C0D0F),
-    surfaceContainerLow = Color(0xFF181A1D),
-    surfaceContainer = Color(0xFF1E2024),
-    surfaceContainerHigh = Color(0xFF26292E),
-    surfaceContainerHighest = Color(0xFF30343B),
-    outline = Color(0xFF5A606B),
-    outlineVariant = Color(0xFF2E3239),
-    error = Color(0xFFE5A4A4),
-    onError = Color(0xFF421A1A),
+/**
+ * Single vibrant signature seed hue: Iris Indigo (#5E5CE6).
+ * Every color role, container, and surface tone is derived cohesively from this one hue
+ * — expressive and colorful without dull flat grey or clashing multi-hue accents.
+ */
+private val IrisDarkScheme = darkColorScheme(
+    primary = Color(0xFFBFC2FF),
+    onPrimary = Color(0xFF1F1D8C),
+    primaryContainer = Color(0xFF3A39B5),
+    onPrimaryContainer = Color(0xFFE3E4FF),
+    secondary = Color(0xFFC5C4DD),
+    onSecondary = Color(0xFF2E2F42),
+    secondaryContainer = Color(0xFF3E3F5C),
+    onSecondaryContainer = Color(0xFFE2E2F8),
+    tertiary = Color(0xFFB1B8FA),
+    onTertiary = Color(0xFF1B2369),
+    tertiaryContainer = Color(0xFF2E357D),
+    onTertiaryContainer = Color(0xFFDFE2FF),
+    background = Color(0xFF0F0F15),
+    onBackground = Color(0xFFE5E4EE),
+    surface = Color(0xFF0F0F15),
+    onSurface = Color(0xFFE5E4EE),
+    surfaceVariant = Color(0xFF232331),
+    onSurfaceVariant = Color(0xFFABA9BF),
+    surfaceContainerLowest = Color(0xFF0A0A0F),
+    surfaceContainerLow = Color(0xFF16161F),
+    surfaceContainer = Color(0xFF1C1C27),
+    surfaceContainerHigh = Color(0xFF242432),
+    surfaceContainerHighest = Color(0xFF2E2E3F),
+    outline = Color(0xFF5D5B72),
+    outlineVariant = Color(0xFF323144),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
 )
 
-private val AmoledDarkScheme = GraphiteDarkScheme.copy(
+private val IrisAmoledScheme = IrisDarkScheme.copy(
     background = Color(0xFF000000),
     surface = Color(0xFF000000),
     surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0A0B0D),
-    surfaceContainer = Color(0xFF0E0F11),
-    surfaceContainerHigh = Color(0xFF16181C),
-    surfaceContainerHighest = Color(0xFF1E2024),
-    outlineVariant = Color(0xFF25282E),
+    surfaceContainerLow = Color(0xFF0B0B11),
+    surfaceContainer = Color(0xFF12121A),
+    surfaceContainerHigh = Color(0xFF1A1A25),
+    surfaceContainerHighest = Color(0xFF232331),
+    outlineVariant = Color(0xFF2A293B),
 )
 
-private val AlabasterLightScheme = lightColorScheme(
-    primary = Color(0xFF3B5A86),
+private val IrisLightScheme = lightColorScheme(
+    primary = Color(0xFF4F4CD4),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFDCE6F7),
-    onPrimaryContainer = Color(0xFF142742),
-    secondary = Color(0xFF515864),
+    primaryContainer = Color(0xFFE1E1FF),
+    onPrimaryContainer = Color(0xFF131066),
+    secondary = Color(0xFF585978),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE5E8EE),
-    onSecondaryContainer = Color(0xFF1D222A),
-    tertiary = Color(0xFF3D6652),
+    secondaryContainer = Color(0xFFDFDFF7),
+    onSecondaryContainer = Color(0xFF171832),
+    tertiary = Color(0xFF4252B0),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFD8EBE1),
-    onTertiaryContainer = Color(0xFF162B21),
-    background = Color(0xFFF6F7F9),
-    onBackground = Color(0xFF191C20),
-    surface = Color(0xFFF6F7F9),
-    onSurface = Color(0xFF191C20),
-    surfaceVariant = Color(0xFFE8EBF0),
-    onSurfaceVariant = Color(0xFF5C626C),
+    tertiaryContainer = Color(0xFFDDE2FF),
+    onTertiaryContainer = Color(0xFF0F1B61),
+    background = Color(0xFFF6F6FC),
+    onBackground = Color(0xFF181822),
+    surface = Color(0xFFF6F6FC),
+    onSurface = Color(0xFF181822),
+    surfaceVariant = Color(0xFFE4E4F2),
+    onSurfaceVariant = Color(0xFF57566D),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFCFDFF),
-    surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerHigh = Color(0xFFECEFF3),
-    surfaceContainerHighest = Color(0xFFE2E6EC),
-    outline = Color(0xFF7B818C),
-    outlineVariant = Color(0xFFDADEE5),
-    error = Color(0xFFB44C4C),
+    surfaceContainerLow = Color(0xFFFAFAFF),
+    surfaceContainer = Color(0xFFEFEEF9),
+    surfaceContainerHigh = Color(0xFFE7E6F4),
+    surfaceContainerHighest = Color(0xFFDFDEF0),
+    outline = Color(0xFF797791),
+    outlineVariant = Color(0xFFCFCDE3),
+    error = Color(0xFFBA1A1A),
     onError = Color(0xFFFFFFFF),
 )
 
 private val BloomShapes = Shapes(
     small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(22.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp),
 )
 
 private val BloomTypography = Typography(
@@ -108,7 +112,7 @@ private val BloomTypography = Typography(
     titleMedium = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
     bodyLarge = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
     bodyMedium = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal),
-    labelLarge = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+    labelLarge = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
     labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
     labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
 )
@@ -130,7 +134,7 @@ fun rememberReducedMotion(): Boolean {
 
 @Composable
 fun BloomTheme(
-    themeMode: ThemeMode = ThemeMode.DYNAMIC,
+    themeMode: ThemeMode = ThemeMode.DARK,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -141,12 +145,12 @@ fun BloomTheme(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (systemDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             } else {
-                if (systemDark) GraphiteDarkScheme else AlabasterLightScheme
+                if (systemDark) IrisDarkScheme else IrisLightScheme
             }
         }
-        ThemeMode.DARK -> GraphiteDarkScheme
-        ThemeMode.AMOLED -> AmoledDarkScheme
-        ThemeMode.LIGHT -> AlabasterLightScheme
+        ThemeMode.DARK -> IrisDarkScheme
+        ThemeMode.AMOLED -> IrisAmoledScheme
+        ThemeMode.LIGHT -> IrisLightScheme
     }
 
     MaterialExpressiveTheme(

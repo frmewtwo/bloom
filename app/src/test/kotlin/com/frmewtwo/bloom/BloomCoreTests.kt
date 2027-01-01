@@ -13,8 +13,13 @@ import com.frmewtwo.bloom.engine.AppDetector
 import com.frmewtwo.bloom.engine.DetectorMode
 import com.frmewtwo.bloom.engine.MediaArbitrator
 import com.frmewtwo.bloom.engine.MediaPlaybackStates
+import com.frmewtwo.bloom.data.prefs.RpcMode
 import com.frmewtwo.bloom.engine.MediaSessionCandidate
+import com.frmewtwo.bloom.engine.RpcCoordinator
 import com.frmewtwo.bloom.engine.UsageEventRecord
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -130,6 +135,60 @@ class BloomCoreTests {
                 nativeStatus = 2,
                 lastResultErrorType = 0,
             ),
+        )
+    }
+
+    @Test
+    fun rpcCoordinator_switchesModesAtomicallyAndClearsFirst() = runTest {
+        val log = ArrayList<String>()
+        var gen = 0L
+
+        RpcCoordinator.switchMode(
+            target = RpcMode.APPS,
+            scope = this,
+            onClearPresence = { log.add("clear:$it") },
+            onBeginGeneration = { (++gen).also { log.add("begin:$it") } },
+            onStartSource = { mode, g ->
+                log.add("start:${mode.name}:$g")
+                launch { delay(60_000L) }
+            },
+        )
+        assertEquals(RpcMode.APPS, RpcCoordinator.state.value.mode)
+        assertTrue(RpcCoordinator.state.value.isBroadcasting)
+
+        RpcCoordinator.switchMode(
+            target = RpcMode.MEDIA,
+            scope = this,
+            onClearPresence = { log.add("clear:$it") },
+            onBeginGeneration = { (++gen).also { log.add("begin:$it") } },
+            onStartSource = { mode, g ->
+                log.add("start:${mode.name}:$g")
+                launch { delay(60_000L) }
+            },
+        )
+        assertEquals(RpcMode.MEDIA, RpcCoordinator.state.value.mode)
+
+        RpcCoordinator.switchMode(
+            target = RpcMode.NONE,
+            scope = this,
+            onClearPresence = { log.add("clear:$it") },
+            onBeginGeneration = { (++gen).also { log.add("begin:$it") } },
+            onStartSource = { _, _ -> error("NONE must not start a source") },
+        )
+        assertEquals(RpcMode.NONE, RpcCoordinator.state.value.mode)
+        assertFalse(RpcCoordinator.state.value.isBroadcasting)
+
+        assertEquals(
+            listOf(
+                "clear:mode_switch_apps",
+                "begin:1",
+                "start:APPS:1",
+                "clear:mode_switch_media",
+                "begin:2",
+                "start:MEDIA:2",
+                "clear:mode_none",
+            ),
+            log,
         )
     }
 

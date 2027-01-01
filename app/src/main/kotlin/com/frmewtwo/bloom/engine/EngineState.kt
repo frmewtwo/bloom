@@ -1,8 +1,10 @@
 package com.frmewtwo.bloom.engine
 
 import android.graphics.Bitmap
+import android.media.session.MediaSession
 import android.net.Uri
 import com.frmewtwo.bloom.brand.BloomPresence
+import com.frmewtwo.bloom.data.prefs.RpcMode
 import com.frmewtwo.bloom.discord.ActivityVerb
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,11 +30,13 @@ data class LiveDiagnostics(
     val lastNativeError: String = "",
 )
 
-data class LivePresenceSnapshot(
+data class ActiveRpcState(
+    val mode: RpcMode = RpcMode.NONE,
+    val generation: Long = 0L,
     val connectionState: BloomPresence = BloomPresence.Idle,
     val isBroadcasting: Boolean = false,
-    val title: String = "Ready to bloom",
-    val subtitle: String = "Tap Go Live to share activity",
+    val title: String = "Idle",
+    val subtitle: String = "Choose Media, Apps, or Custom to go live",
     val verb: ActivityVerb = ActivityVerb.PLAYING,
     val largeImageUrl: String = "",
     val smallImageUrl: String = "",
@@ -59,11 +63,11 @@ object EngineBus {
     private val _notificationMedia = MutableStateFlow<Map<String, ActiveMediaEvent>>(emptyMap())
     val notificationMedia: StateFlow<Map<String, ActiveMediaEvent>> = _notificationMedia.asStateFlow()
 
+    private val _notificationSessionTokens = MutableStateFlow<Map<String, MediaSession.Token>>(emptyMap())
+    val notificationSessionTokens: StateFlow<Map<String, MediaSession.Token>> = _notificationSessionTokens.asStateFlow()
+
     private val _mediaRefreshSeq = MutableStateFlow(0L)
     val mediaRefreshSeq: StateFlow<Long> = _mediaRefreshSeq.asStateFlow()
-
-    private val _snapshot = MutableStateFlow(LivePresenceSnapshot())
-    val snapshot: StateFlow<LivePresenceSnapshot> = _snapshot.asStateFlow()
 
     fun setA11yConnected(connected: Boolean) {
         _a11yConnected.value = connected
@@ -81,24 +85,33 @@ object EngineBus {
         _mediaRefreshSeq.value = _mediaRefreshSeq.value + 1L
     }
 
-    fun putNotificationMedia(key: String, event: ActiveMediaEvent) {
+    fun putNotificationMedia(key: String, event: ActiveMediaEvent, token: MediaSession.Token? = null) {
         val next = _notificationMedia.value.toMutableMap()
         next[key] = event
         _notificationMedia.value = next
+
+        if (token != null) {
+            val nextTokens = _notificationSessionTokens.value.toMutableMap()
+            nextTokens[key] = token
+            _notificationSessionTokens.value = nextTokens
+        }
     }
 
     fun removeNotificationMedia(key: String) {
-        if (key !in _notificationMedia.value) return
-        val next = _notificationMedia.value.toMutableMap()
-        next.remove(key)
-        _notificationMedia.value = next
+        if (key in _notificationMedia.value) {
+            val next = _notificationMedia.value.toMutableMap()
+            next.remove(key)
+            _notificationMedia.value = next
+        }
+        if (key in _notificationSessionTokens.value) {
+            val nextTokens = _notificationSessionTokens.value.toMutableMap()
+            nextTokens.remove(key)
+            _notificationSessionTokens.value = nextTokens
+        }
     }
 
     fun clearNotificationMedia() {
         _notificationMedia.value = emptyMap()
-    }
-
-    fun updateSnapshot(transform: (LivePresenceSnapshot) -> LivePresenceSnapshot) {
-        _snapshot.value = transform(_snapshot.value)
+        _notificationSessionTokens.value = emptyMap()
     }
 }

@@ -16,8 +16,8 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "bloom_prefs")
 
-enum class PresenceMode(val label: String) {
-    AUTO("Auto"),
+enum class RpcMode(val label: String) {
+    NONE("Off"),
     MEDIA("Media"),
     APPS("Apps"),
     CUSTOM("Custom"),
@@ -60,7 +60,7 @@ data class BloomSettings(
     val uploadLocalBitmaps: Boolean = false,
     val dynamicColor: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DYNAMIC,
-    val presenceMode: PresenceMode = PresenceMode.AUTO,
+    val rpcMode: RpcMode = RpcMode.NONE,
     val connectionMode: ConnectionMode = ConnectionMode.DIRECT_RPC,
     val discordAppId: Long = BuildConfig.DISCORD_APP_ID,
     val bloomApiUrl: String = BuildConfig.DEFAULT_BLOOM_API_URL,
@@ -78,7 +78,6 @@ data class BloomSettings(
     val showAppBadgeOnMedia: Boolean = true,
     val showPausedMedia: Boolean = false,
     val pausedMediaTimeoutSec: Int = 60,
-    val mediaOverridesApps: Boolean = true,
     val pauseOnScreenOff: Boolean = true,
     // Rich Custom RPC config
     val customRpc: CustomRpcConfig = CustomRpcConfig(),
@@ -90,7 +89,7 @@ class BloomPreferences(private val context: Context) {
         val UPLOAD_LOCAL_BITMAPS = booleanPreferencesKey("upload_local_bitmaps")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val THEME_MODE = stringPreferencesKey("theme_mode")
-        val PRESENCE_MODE = stringPreferencesKey("presence_mode")
+        val RPC_MODE = stringPreferencesKey("presence_mode")
         val CONNECTION_MODE = stringPreferencesKey("connection_mode")
         val DISCORD_APP_ID = longPreferencesKey("discord_app_id")
         val BLOOM_API_URL = stringPreferencesKey("bloom_api_url")
@@ -108,7 +107,6 @@ class BloomPreferences(private val context: Context) {
         val SHOW_APP_BADGE_MEDIA = booleanPreferencesKey("show_app_badge_media")
         val SHOW_PAUSED_MEDIA = booleanPreferencesKey("show_paused_media")
         val PAUSED_MEDIA_TIMEOUT_SEC = intPreferencesKey("paused_media_timeout_sec")
-        val MEDIA_OVERRIDES_APPS = booleanPreferencesKey("media_overrides_apps")
         val PAUSE_ON_SCREEN_OFF = booleanPreferencesKey("pause_on_screen_off")
 
         val CUSTOM_VERB = stringPreferencesKey("custom_verb")
@@ -135,9 +133,9 @@ class BloomPreferences(private val context: Context) {
             uploadLocalBitmaps = prefs[Keys.UPLOAD_LOCAL_BITMAPS] ?: false,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
-                ?: ThemeMode.DYNAMIC,
-            presenceMode = prefs[Keys.PRESENCE_MODE]?.let { runCatching { PresenceMode.valueOf(it) }.getOrNull() }
-                ?: PresenceMode.AUTO,
+                ?: ThemeMode.DARK,
+            rpcMode = prefs[Keys.RPC_MODE]?.let { runCatching { RpcMode.valueOf(it) }.getOrNull() }
+                ?: RpcMode.NONE,
             connectionMode = prefs[Keys.CONNECTION_MODE]?.let { runCatching { ConnectionMode.valueOf(it) }.getOrNull() }
                 ?: ConnectionMode.DIRECT_RPC,
             discordAppId = prefs[Keys.DISCORD_APP_ID]?.takeIf { it > 0L } ?: BuildConfig.DISCORD_APP_ID,
@@ -157,7 +155,6 @@ class BloomPreferences(private val context: Context) {
             showAppBadgeOnMedia = prefs[Keys.SHOW_APP_BADGE_MEDIA] ?: true,
             showPausedMedia = prefs[Keys.SHOW_PAUSED_MEDIA] ?: false,
             pausedMediaTimeoutSec = (prefs[Keys.PAUSED_MEDIA_TIMEOUT_SEC] ?: 60).coerceIn(30, 300),
-            mediaOverridesApps = prefs[Keys.MEDIA_OVERRIDES_APPS] ?: true,
             pauseOnScreenOff = prefs[Keys.PAUSE_ON_SCREEN_OFF] ?: true,
             customRpc = CustomRpcConfig(
                 verb = ActivityVerb.fromLabel(prefs[Keys.CUSTOM_VERB] ?: "Playing"),
@@ -200,8 +197,8 @@ class BloomPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
-    suspend fun setPresenceMode(mode: PresenceMode) {
-        context.dataStore.edit { it[Keys.PRESENCE_MODE] = mode.name }
+    suspend fun setRpcMode(mode: RpcMode) {
+        context.dataStore.edit { it[Keys.RPC_MODE] = mode.name }
     }
 
     suspend fun setConnectionMode(mode: ConnectionMode) {
@@ -267,10 +264,6 @@ class BloomPreferences(private val context: Context) {
 
     suspend fun setPausedMediaTimeoutSec(sec: Int) {
         context.dataStore.edit { it[Keys.PAUSED_MEDIA_TIMEOUT_SEC] = sec.coerceIn(30, 300) }
-    }
-
-    suspend fun setMediaOverridesApps(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.MEDIA_OVERRIDES_APPS] = enabled }
     }
 
     suspend fun setPauseOnScreenOff(enabled: Boolean) {

@@ -42,10 +42,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.frmewtwo.bloom.BloomApp
 import com.frmewtwo.bloom.data.prefs.BloomSettings
-import com.frmewtwo.bloom.data.prefs.PresenceMode
+import com.frmewtwo.bloom.data.prefs.RpcMode
 import com.frmewtwo.bloom.discord.ActivityVerb
 import com.frmewtwo.bloom.engine.BloomService
 import com.frmewtwo.bloom.engine.EngineBus
+import com.frmewtwo.bloom.engine.RpcCoordinator
 import com.frmewtwo.bloom.ui.apps.AppsScreen
 import com.frmewtwo.bloom.ui.custom.CustomRpcStudioScreen
 import com.frmewtwo.bloom.ui.home.HomeScreen
@@ -65,7 +66,7 @@ fun BloomRoot(app: BloomApp, settings: BloomSettings) {
     var activeTab by remember { mutableStateOf(BloomTab.HOME) }
     var showCustomStudio by remember { mutableStateOf(false) }
 
-    val snapshot by EngineBus.snapshot.collectAsState()
+    val state by RpcCoordinator.state.collectAsState()
     val a11yConnected by EngineBus.a11yConnected.collectAsState()
     val nlsConnected by EngineBus.nlsConnected.collectAsState()
     val recents by app.database.recentActivityDao().observeRecent().collectAsState(initial = emptyList())
@@ -97,7 +98,7 @@ fun BloomRoot(app: BloomApp, settings: BloomSettings) {
                         onSaveAndApply = { cfg ->
                             scope.launch {
                                 app.preferences.setCustomRpc(cfg)
-                                app.preferences.setPresenceMode(PresenceMode.CUSTOM)
+                                BloomService.setMode(context, RpcMode.CUSTOM)
                                 showCustomStudio = false
                             }
                         },
@@ -111,19 +112,10 @@ fun BloomRoot(app: BloomApp, settings: BloomSettings) {
                 } else {
                     when (tab) {
                         BloomTab.HOME -> HomeScreen(
-                            snapshot = snapshot,
-                            currentMode = settings.presenceMode,
+                            state = state,
                             recents = recents,
-                            onToggleBroadcast = {
-                                if (snapshot.isBroadcasting) {
-                                    BloomService.pause(context)
-                                } else {
-                                    BloomService.start(context)
-                                }
-                            },
-                            onSelectMode = { mode ->
-                                scope.launch { app.preferences.setPresenceMode(mode) }
-                            },
+                            onSelectMode = { mode -> BloomService.setMode(context, mode) },
+                            onStopAll = { BloomService.pause(context) },
                             onOpenCustomStudio = { showCustomStudio = true },
                             onRecentClick = { item ->
                                 scope.launch {
@@ -135,23 +127,23 @@ fun BloomRoot(app: BloomApp, settings: BloomSettings) {
                                             verb = ActivityVerb.fromLabel(item.verb),
                                         ),
                                     )
-                                    app.preferences.setPresenceMode(PresenceMode.CUSTOM)
+                                    BloomService.setMode(context, RpcMode.CUSTOM)
                                 }
                             },
                         )
                         BloomTab.APPS -> AppsScreen(
-                            connectionState = snapshot.connectionState,
+                            connectionState = state.connectionState,
                             overrides = overridesMap,
                             onUpsertOverride = { ov ->
                                 scope.launch { app.database.appOverrideDao().upsert(ov) }
                             },
                         )
                         BloomTab.SETTINGS -> SettingsScreen(
-                            connectionState = snapshot.connectionState,
+                            connectionState = state.connectionState,
                             settings = settings,
                             a11yConnected = a11yConnected,
                             nlsConnected = nlsConnected,
-                            diagnostics = snapshot.diagnostics,
+                            diagnostics = state.diagnostics,
                             apiClient = app.apiClient,
                             onSetConnectionMode = { scope.launch { app.preferences.setConnectionMode(it) } },
                             onSetDiscordAppId = { scope.launch { app.preferences.setDiscordAppId(it) } },
@@ -164,7 +156,6 @@ fun BloomRoot(app: BloomApp, settings: BloomSettings) {
                             onSetShowAppBadgeOnMedia = { scope.launch { app.preferences.setShowAppBadgeOnMedia(it) } },
                             onSetShowPausedMedia = { scope.launch { app.preferences.setShowPausedMedia(it) } },
                             onSetPausedMediaTimeoutSec = { scope.launch { app.preferences.setPausedMediaTimeoutSec(it) } },
-                            onSetMediaOverridesApps = { scope.launch { app.preferences.setMediaOverridesApps(it) } },
                             onSetPauseOnScreenOff = { scope.launch { app.preferences.setPauseOnScreenOff(it) } },
                             onSetThemeMode = { scope.launch { app.preferences.setThemeMode(it) } },
                             onSetUploadLocalBitmaps = { scope.launch { app.preferences.setUploadLocalBitmaps(it) } },
@@ -212,12 +203,12 @@ private fun SlimFloatingNavBar(
             BloomTab.entries.forEach { tab ->
                 val selected = tab == selectedTab
                 val bg by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                     animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
                     label = "nav_bg_${tab.name}",
                 )
                 val fg by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     label = "nav_fg_${tab.name}",
                 )
                 Surface(

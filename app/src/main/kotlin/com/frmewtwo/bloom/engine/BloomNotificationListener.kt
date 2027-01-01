@@ -1,6 +1,8 @@
 package com.frmewtwo.bloom.engine
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.media.session.MediaSession
@@ -11,9 +13,10 @@ import android.service.notification.StatusBarNotification
 
 /**
  * Filtered NotificationListenerService providing:
- *  1. Access token ComponentName for MediaSessionManager.getActiveSessions().
- *  2. Immediate refresh trigger on onNotificationPosted/Removed (fixes YouTube/ReVanced/browser sessions).
- *  3. MediaStyle / EXTRA_MEDIA_SESSION / getLargeIcon() fallback when MediaSession metadata is incomplete.
+ *  1. ComponentName permission token for MediaSessionManager.getActiveSessions().
+ *  2. Direct EXTRA_MEDIA_SESSION token extraction so YouTube/ReVanced/browsers work even
+ *     when MediaSessionManager.getActiveSessions() silently omits a session.
+ *  3. Immediate refresh trigger on post/remove and requestRebind helper when disconnected.
  */
 class BloomNotificationListener : NotificationListenerService() {
 
@@ -61,17 +64,17 @@ class BloomNotificationListener : NotificationListenerService() {
     private fun processNotification(sbn: StatusBarNotification): Boolean {
         val extras = sbn.notification.extras ?: return false
         val template = extras.getString(Notification.EXTRA_TEMPLATE).orEmpty()
-        val hasMediaSession = extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+        val token = extractToken(sbn)
+        val hasMediaSession = token != null || extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
         if (!hasMediaSession && !template.contains("MediaStyle", ignoreCase = true)) return false
 
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val artist = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-        if (title.isBlank()) return true
-
-        val tokenKey = extractTokenKey(sbn)
+        val tokenKey = "${sbn.packageName}:${token?.hashCode() ?: sbn.key.hashCode()}"
         val largeBitmap = extractLargeBitmap(sbn.notification)
         val nowElapsed = SystemClock.elapsedRealtime()
 
+        // Even if title is blank in notification extras, publish the token so MediaController reads full metadata!
         val candidate = MediaSessionCandidate(
             key = tokenKey,
             packageName = sbn.packageName,
@@ -86,21 +89,23 @@ class BloomNotificationListener : NotificationListenerService() {
             lastSeenElapsedMs = nowElapsed,
         )
         EngineBus.putNotificationMedia(
-            notificationKey(sbn),
-            ActiveMediaEvent(candidate = candidate, artworkBitmap = largeBitmap),
+            key = notificationKey(sbn),
+            event = ActiveMediaEvent(candidate = candidate, artworkBitmap = largeBitmap),
+            token = token,
         )
         return true
     }
 
-    private fun extractTokenKey(sbn: StatusBarNotification): String {
-        val extras = sbn.notification.extras
-        val token = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            extras?.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            extras?.getParcelable(Notification.EXTRA_MEDIA_SESSION)
-        }
-        return "${sbn.packageName}:${token?.hashCode() ?: sbn.key.hashCode()}"
+    private fun extractToken(sbn: StatusBarNotification): MediaSession.Token? {
+        val extras = sbn.notification.extras ?: return null
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                extras.getParcelable(Notification.EXTRA_MEDIA_SESSION)
+            }
+        }.getOrNull()
     }
 
     private fun extractLargeBitmap(notification: Notification): Bitmap? {
@@ -125,5 +130,17 @@ class BloomNotificationListener : NotificationListenerService() {
         EngineBus.setNlsConnected(false)
         EngineBus.clearNotificationMedia()
         super.onDestroy()
+    }
+
+    companion object {
+        fun componentName(context: Context): ComponentName =
+            ComponentName(context, BloomNotificationListener::class.java)
+
+        fun requestRebindIfDisconnected(context: Context) {
+            if (EngineBus.nlsConnected.value) return
+            runCatching {
+                requestRebind(componentName(context))
+            }
+        }
     }
 }

@@ -101,7 +101,6 @@ fun SettingsScreen(
     onSetShowAppBadgeOnMedia: (Boolean) -> Unit,
     onSetShowPausedMedia: (Boolean) -> Unit,
     onSetPausedMediaTimeoutSec: (Int) -> Unit,
-    onSetMediaOverridesApps: (Boolean) -> Unit,
     onSetPauseOnScreenOff: (Boolean) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetUploadLocalBitmaps: (Boolean) -> Unit,
@@ -464,7 +463,6 @@ fun SettingsScreen(
                         onValueChangeFinished = { onSetPausedMediaTimeoutSec(pauseTimeoutSlider.toInt()) },
                     )
                 }
-                ToggleRow("Media overrides Apps", "Active playback wins in Auto mode", settings.mediaOverridesApps, onSetMediaOverridesApps)
                 ToggleRow("Pause on screen off", "Clears app presence when locked", settings.pauseOnScreenOff, onSetPauseOnScreenOff)
             }
         }

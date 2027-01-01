@@ -204,7 +204,11 @@ class PresenceDispatcher(
     private val rateLimiter: PresenceRateLimiter = PresenceRateLimiter(),
 ) {
     private val mutex = Mutex()
-    private var pendingSlot: PresencePayload? = null
+    @Volatile
+    private var activeGeneration: Long = 0L
+    @Volatile
+    private var paused: Boolean = true
+    private var pendingSlot: Pair<Long, PresencePayload>? = null
     private var lastSent: PresencePayload? = null
     private var pumpJob: Job? = null
     private var flushJob: Job? = null
@@ -216,7 +220,7 @@ class PresenceDispatcher(
                 if (DiscordBridge.isLibraryLoaded) {
                     DiscordBridge.nativeRunCallbacks()
                 }
-                delay(45L)
+                delay(35L)
             }
         }
     }
@@ -228,7 +232,17 @@ class PresenceDispatcher(
         flushJob = null
     }
 
-    suspend fun enqueue(payload: PresencePayload) {
+    suspend fun beginGeneration(nativeGen: Long) {
+        mutex.withLock {
+            activeGeneration = nativeGen
+            paused = false
+            pendingSlot = null
+            lastSent = null
+            rateLimiter.reset()
+        }
+    }
+
+    suspend fun enqueue(generation: Long, payload: PresencePayload) {
         val sanitized = payload.copy(
             name = PresenceValidator.clampText(payload.name).ifEmpty { "Bloom" },
             details = PresenceValidator.clampText(payload.details),
@@ -241,8 +255,9 @@ class PresenceDispatcher(
             button2 = PresenceValidator.sanitizeButton(payload.button2),
         )
         mutex.withLock {
+            if (paused || generation != activeGeneration) return
             if (lastSent == sanitized) return
-            pendingSlot = sanitized
+            pendingSlot = generation to sanitized
             if (flushJob?.isActive != true) {
                 flushJob = scope.launch(Dispatchers.IO) { drainLoop() }
             }
@@ -251,24 +266,38 @@ class PresenceDispatcher(
 
     private suspend fun drainLoop() {
         while (true) {
-            val next = mutex.withLock {
-                val p = pendingSlot ?: run {
+            var skippedStale = false
+            val pair = mutex.withLock {
+                if (paused) {
+                    pendingSlot = null
                     flushJob = null
                     return
+                }
+                val item = pendingSlot ?: run {
+                    flushJob = null
+                    return
+                }
+                if (item.first != activeGeneration) {
+                    pendingSlot = null
+                    skippedStale = true
+                    return@withLock null
                 }
                 if (!rateLimiter.tryAcquire()) {
                     return@withLock null
                 }
                 pendingSlot = null
-                p
+                item
             }
-            if (next == null) {
+            if (skippedStale) continue
+            if (pair == null) {
                 delay(rateLimiter.msUntilNextSlot())
                 continue
             }
+            val (gen, next) = pair
             if (DiscordBridge.isLibraryLoaded) {
                 val rc = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
                     DiscordBridge.nativeUpdatePresence(
+                        expectedGeneration = gen,
                         name = next.name,
                         typeInt = next.verb.sdkType,
                         statusDisplayTypeInt = next.statusDisplayMode.sdkValue,
@@ -286,15 +315,21 @@ class PresenceDispatcher(
                         btn2Url = next.button2?.url.orEmpty(),
                     )
                 } ?: -2
-                if (rc >= 0) {
-                    mutex.withLock { lastSent = next }
+                if (rc == 0 || rc == 1) {
+                    mutex.withLock {
+                        if (!paused && gen == activeGeneration) {
+                            lastSent = next
+                        }
+                    }
                 }
             }
         }
     }
 
-    suspend fun resetAndClear() {
+    suspend fun pauseAndReset() {
         mutex.withLock {
+            paused = true
+            activeGeneration += 1L
             pendingSlot = null
             lastSent = null
             flushJob?.cancel()

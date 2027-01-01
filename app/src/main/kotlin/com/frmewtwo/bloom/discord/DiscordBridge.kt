@@ -4,6 +4,9 @@ import android.util.Log
 
 /**
  * Thin JNI wrapper around `libbloom_discord_bridge.so` (Discord Social SDK 1.11.25943).
+ *
+ * Uses ONE persistent `std::shared_ptr<discordpp::Client>` for the lifetime of `BloomService`.
+ * Never disconnects/resets on pause or mode switch — only on `nativeShutdown()` in `onDestroy()`.
  */
 object DiscordBridge {
     private const val TAG = "DiscordBridge"
@@ -29,7 +32,12 @@ object DiscordBridge {
     external fun nativeRefreshToken(appId: Long, refreshToken: String): Boolean
     external fun nativeSignOut(appId: Long, accessToken: String): Boolean
 
+    external fun nativeBeginGeneration(): Long
+    external fun nativePauseAndClear(reason: String): Boolean
+    external fun nativeShutdown(reason: String): Boolean
+
     external fun nativeUpdatePresence(
+        expectedGeneration: Long,
         name: String,
         typeInt: Int,
         statusDisplayTypeInt: Int,
@@ -55,11 +63,11 @@ object DiscordBridge {
         largeImage: String,
     ): Boolean
 
-    external fun nativeClearOnly(): Boolean
-    external fun nativeClearAndDisconnect(reason: String): Boolean
     external fun nativeRunCallbacks()
     external fun nativeGetStatus(): Int
     external fun nativeIsDirectRpcActive(): Boolean
+    external fun nativeIsPaused(): Boolean
+    external fun nativeGetGeneration(): Long
     external fun nativeGetLastResultCode(): Int
     external fun nativeGetLastResultType(): Int
     external fun nativeGetLastUpdateSeq(): Int
