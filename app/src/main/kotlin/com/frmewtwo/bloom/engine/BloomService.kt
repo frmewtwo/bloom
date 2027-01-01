@@ -134,6 +134,8 @@ class BloomService : Service() {
             },
         )
 
+        app.discordTransport.setStateListener { syncDiagnostics() }
+
         settingsJob = serviceScope.launch {
             latestSettings = app.preferences.settings.first()
             app.preferences.settings.collect { settings ->
@@ -193,8 +195,14 @@ class BloomService : Service() {
             onClearPresence = { reason ->
                 unregisterMediaSessions()
                 ytThumbnailGuard.reset()
-                dispatcher.pauseAndClear(reason, disconnectAfterClear = (target == RpcMode.NONE))
-                updateNotificationInPlace("Bloom", if (target == RpcMode.NONE) "Idle" else "Switching…")
+                // Keep AIDL session open while switching between active modes; only disconnect on NONE
+                dispatcher.pauseAndClear(
+                    reason = reason,
+                    disconnectAfterClear = (target == RpcMode.NONE),
+                    targetAppId = latestSettings.discordAppId,
+                )
+                updateNotificationInPlace("Bloom", if (target == RpcMode.NONE) "Paused" else "Switching…")
+                syncDiagnostics()
             },
             onBeginGeneration = {
                 val nextGen = RpcCoordinator.state.value.generation + 1L
@@ -266,12 +274,16 @@ class BloomService : Service() {
                 if (chosenEvent != null) {
                     val payload = buildMediaPayload(settings, arbitrator, chosenEvent, generation, nowWall, nowElapsed)
                     if (payload != null) {
-                        dispatchIfActive(generation, RpcMode.MEDIA, payload)
+                        val playing = chosenEvent.candidate.playbackState == MediaPlaybackStates.STATE_PLAYING
+                        dispatchIfActive(generation, RpcMode.MEDIA, payload, isPlaybackActive = playing)
                     }
                 } else {
+                    dispatcher.clearKeepOpen("waiting_for_media", settings.discordAppId)
                     RpcCoordinator.updateState {
                         if (it.generation == generation) {
                             it.copy(
+                                hasLiveActivity = false,
+                                isPlaybackActive = false,
                                 title = "Waiting for media",
                                 subtitle = if (EngineBus.nlsConnected.value) {
                                     "Play LastWave, Spotify, YouTube, or any player"
@@ -282,6 +294,8 @@ class BloomService : Service() {
                                 smallImageUrl = "",
                                 startEpochSec = 0L,
                                 endEpochSec = 0L,
+                                sourcePackage = "",
+                                sourceLabel = "",
                             )
                         } else it
                     }
@@ -497,9 +511,12 @@ class BloomService : Service() {
                     } else {
                         sessionPkg = ""
                         sessionStartSec = 0L
+                        dispatcher.clearKeepOpen("launcher_or_none", settings.discordAppId)
                         RpcCoordinator.updateState {
                             if (it.generation == generation) {
                                 it.copy(
+                                    hasLiveActivity = false,
+                                    isPlaybackActive = false,
                                     title = "Waiting for app",
                                     subtitle = "Open any app to show presence",
                                     largeImageUrl = "",
@@ -507,6 +524,7 @@ class BloomService : Service() {
                                     startEpochSec = 0L,
                                     endEpochSec = 0L,
                                     sourcePackage = "",
+                                    sourceLabel = "",
                                 )
                             } else it
                         }
@@ -534,7 +552,12 @@ class BloomService : Service() {
     // -------------------------------------------------------------------------
     // Payload Builders & Dispatch
     // -------------------------------------------------------------------------
-    private suspend fun dispatchIfActive(generation: Long, mode: RpcMode, payload: PresencePayload) {
+    private suspend fun dispatchIfActive(
+        generation: Long,
+        mode: RpcMode,
+        payload: PresencePayload,
+        isPlaybackActive: Boolean = true,
+    ) {
         if (RpcCoordinator.state.value.generation != generation || RpcCoordinator.state.value.mode != mode) {
             return
         }
@@ -550,19 +573,28 @@ class BloomService : Service() {
                 ),
             )
         }
+        val displayTitle = payload.details.ifBlank { payload.name }
+        val displaySubtitle = payload.state.ifBlank { payload.name }
+        val displaySource = payload.sourceLabel.ifBlank { payload.name }
         RpcCoordinator.updateState {
             if (it.generation == generation) {
                 it.copy(
                     mode = mode,
                     isBroadcasting = true,
-                    title = payload.details.ifBlank { payload.name },
-                    subtitle = payload.state.ifBlank { payload.name },
+                    hasLiveActivity = true,
+                    isPlaybackActive = isPlaybackActive,
+                    title = displayTitle,
+                    subtitle = displaySubtitle,
                     verb = payload.verb,
                     largeImageUrl = payload.largeImageUrl,
                     smallImageUrl = payload.smallImageUrl,
                     startEpochSec = payload.startEpochSec,
                     endEpochSec = payload.endEpochSec,
                     sourcePackage = payload.sourcePackage,
+                    sourceLabel = displaySource,
+                    lastActiveTitle = displayTitle,
+                    lastActiveSubtitle = displaySubtitle,
+                    lastActiveSource = displaySource,
                     diagnostics = it.diagnostics.copy(
                         lastLargeImage = payload.largeImageUrl,
                         lastSmallImage = payload.smallImageUrl,
@@ -809,9 +841,12 @@ class BloomService : Service() {
         val isActive = currentMode != RpcMode.NONE
 
         val bloomState = when {
-            !isActive -> BloomPresence.Idle
-            transport.isConnected -> BloomPresence.Connected
-            else -> BloomPresence.Connecting
+            transport.isConnecting -> BloomPresence.Connecting
+            !isActive -> if (transport.lastAction.startsWith("CLEAR")) BloomPresence.Paused else BloomPresence.Idle
+            transport.isOpen -> BloomPresence.Connected
+            transport.lastError.isNotBlank() -> BloomPresence.Error
+            transport.hasPublishedActivity -> BloomPresence.Disconnected
+            else -> BloomPresence.Idle
         }
 
         val usageOk = AppDetector.hasUsageAccess(this)
@@ -837,6 +872,10 @@ class BloomService : Service() {
                     activeMediaSessionCount = mediaCount,
                     lastApiStatus = app.apiClient.lastStatus,
                     lastError = transport.lastError,
+                    isTransportOpen = transport.isOpen,
+                    isConnectingAttempt = transport.isConnecting,
+                    hasPublishedActivity = transport.hasPublishedActivity,
+                    rpcLogEvents = transport.recentEvents(),
                 ),
             )
         }
@@ -916,7 +955,7 @@ class BloomService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         serviceScope.launch {
             RpcCoordinator.stopAll { reason ->
-                dispatcher.pauseAndClear(reason, disconnectAfterClear = true)
+                dispatcher.pauseAndClear(reason, disconnectAfterClear = true, targetAppId = latestSettings.discordAppId)
             }
             stopSelf()
         }
@@ -924,6 +963,7 @@ class BloomService : Service() {
     }
 
     override fun onDestroy() {
+        app.discordTransport.setStateListener(null)
         runCatching { unregisterReceiver(screenReceiver) }
         settingsJob?.cancel()
         statusJob?.cancel()
@@ -931,10 +971,14 @@ class BloomService : Service() {
         // Final guaranteed clear awaiting ACK before unbinding
         kotlinx.coroutines.runBlocking {
             runCatching {
-                dispatcher.pauseAndClear("service_destroy", disconnectAfterClear = true)
+                dispatcher.pauseAndClear(
+                    reason = "service_destroy",
+                    disconnectAfterClear = true,
+                    targetAppId = latestSettings.discordAppId,
+                )
             }
         }
-        RpcCoordinator.forceIdleUi("Stopped")
+        RpcCoordinator.forceIdleUi("Stopped", paused = false)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         serviceScope.cancel()
         super.onDestroy()
@@ -954,7 +998,7 @@ class BloomService : Service() {
 
         fun setMode(context: Context, mode: RpcMode) {
             if (mode == RpcMode.NONE) {
-                RpcCoordinator.forceIdleUi("Paused")
+                RpcCoordinator.forceIdleUi("Paused", paused = true)
             }
             val intent = Intent(context, BloomService::class.java)
                 .setAction(ACTION_SET_MODE)

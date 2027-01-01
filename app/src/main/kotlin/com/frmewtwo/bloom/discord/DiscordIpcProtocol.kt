@@ -9,18 +9,22 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.UUID
 
-data class RpcAck(
+data class RpcFrameReply(
     val nonce: String,
     val cmd: String,
     val evt: String?,
     val ok: Boolean,
+    val errorCode: Int? = null,
     val errorMessage: String? = null,
     val rawJson: String,
 )
 
 /**
  * Pure Kotlin Discord IPC JSON protocol builder and ACK parser.
- * Works identically across Discord, Discord Canary, and Discord PTB via `IDiscordRpcService`.
+ *
+ * Per Discord Social SDK RPC spec:
+ *  - Primary clear frame MUST omit `"activity"` completely: `{"cmd":"SET_ACTIVITY","args":{"pid":<pid>},"nonce":"<uuid>"}`
+ *  - Fallback clear frame (`"activity": null`) is sent ONLY if Discord replies `"evt":"ERROR"`.
  */
 object DiscordIpcProtocol {
     private val json = Json { ignoreUnknownKeys = true }
@@ -57,7 +61,6 @@ object DiscordIpcProtocol {
                 )
             }
 
-            // Strict Asset Guard: NEVER emit "" or unregistered keys; omit unless verified https:// <= 128 chars
             if (lgUrl.isNotEmpty() || smUrl.isNotEmpty()) {
                 put(
                     "assets",
@@ -81,77 +84,87 @@ object DiscordIpcProtocol {
                     "buttons",
                     buildJsonArray {
                         if (btn1 != null) {
-                            add(
-                                buildJsonObject {
-                                    put("label", btn1.label)
-                                    put("url", btn1.url)
-                                },
-                            )
+                            add(buildJsonObject {
+                                put("label", btn1.label)
+                                put("url", btn1.url)
+                            })
                         }
                         if (btn2 != null) {
-                            add(
-                                buildJsonObject {
-                                    put("label", btn2.label)
-                                    put("url", btn2.url)
-                                },
-                            )
+                            add(buildJsonObject {
+                                put("label", btn2.label)
+                                put("url", btn2.url)
+                            })
                         }
                     },
                 )
             }
         }
 
-        val frame = buildJsonObject {
+        return buildJsonObject {
             put("cmd", "SET_ACTIVITY")
-            put(
-                "args",
-                buildJsonObject {
-                    put("pid", pid)
-                    put("activity", activityObj)
-                },
-            )
+            put("args", buildJsonObject {
+                put("pid", pid)
+                put("activity", activityObj)
+            })
             put("nonce", nonce)
-        }
-        return frame.toString()
+        }.toString()
     }
 
+    /**
+     * Primary official clear frame: OMITS `"activity"` completely.
+     */
     fun buildClearActivityFrame(
         pid: Int,
         nonce: String = newNonce(),
     ): String {
-        val frame = buildJsonObject {
+        return buildJsonObject {
             put("cmd", "SET_ACTIVITY")
-            put(
-                "args",
-                buildJsonObject {
-                    put("pid", pid)
-                    put("activity", JsonNull)
-                },
-            )
+            put("args", buildJsonObject {
+                put("pid", pid)
+            })
             put("nonce", nonce)
-        }
-        return frame.toString()
+        }.toString()
     }
 
-    fun parseAckFrame(rawJson: String): RpcAck? {
+    /**
+     * Fallback clear frame sent ONLY if primary clear returns `"evt":"ERROR"`.
+     */
+    fun buildClearActivityNullFallbackFrame(
+        pid: Int,
+        nonce: String = newNonce(),
+    ): String {
+        return buildJsonObject {
+            put("cmd", "SET_ACTIVITY")
+            put("args", buildJsonObject {
+                put("pid", pid)
+                put("activity", JsonNull)
+            })
+            put("nonce", nonce)
+        }.toString()
+    }
+
+    fun parseAckFrame(rawJson: String): RpcFrameReply? {
         return runCatching {
             val obj = json.parseToJsonElement(rawJson).jsonObject
             val nonce = obj["nonce"]?.jsonPrimitive?.content.orEmpty()
             val cmd = obj["cmd"]?.jsonPrimitive?.content.orEmpty()
             val evt = obj["evt"]?.jsonPrimitive?.content
             val isError = evt.equals("ERROR", ignoreCase = true)
+            val dataObj = runCatching { obj["data"]?.jsonObject }.getOrNull()
+            val errCode = if (isError) {
+                dataObj?.get("code")?.jsonPrimitive?.content?.toIntOrNull()
+            } else null
             val errMsg = if (isError) {
-                obj["data"]?.jsonObject?.get("message")?.jsonPrimitive?.content
+                dataObj?.get("message")?.jsonPrimitive?.content
                     ?: obj["data"]?.toString()
                     ?: "RPC error"
-            } else {
-                null
-            }
-            RpcAck(
+            } else null
+            RpcFrameReply(
                 nonce = nonce,
                 cmd = cmd,
                 evt = evt,
                 ok = !isError,
+                errorCode = errCode,
                 errorMessage = errMsg,
                 rawJson = rawJson,
             )

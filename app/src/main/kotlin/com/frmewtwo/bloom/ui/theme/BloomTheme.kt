@@ -1,163 +1,209 @@
 package com.frmewtwo.bloom.ui.theme
 
+import android.app.Activity
 import android.os.Build
-import android.provider.Settings
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.Shapes
-import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.frmewtwo.bloom.data.prefs.ThemeMode
-
-/**
- * Single vibrant signature seed hue: Iris Indigo (#5E5CE6).
- * Every color role, container, and surface tone is derived cohesively from this one hue
- * — expressive and colorful without dull flat grey or clashing multi-hue accents.
- */
-private val IrisDarkScheme = darkColorScheme(
-    primary = Color(0xFFBFC2FF),
-    onPrimary = Color(0xFF1F1D8C),
-    primaryContainer = Color(0xFF3A39B5),
-    onPrimaryContainer = Color(0xFFE3E4FF),
-    secondary = Color(0xFFC5C4DD),
-    onSecondary = Color(0xFF2E2F42),
-    secondaryContainer = Color(0xFF3E3F5C),
-    onSecondaryContainer = Color(0xFFE2E2F8),
-    tertiary = Color(0xFFB1B8FA),
-    onTertiary = Color(0xFF1B2369),
-    tertiaryContainer = Color(0xFF2E357D),
-    onTertiaryContainer = Color(0xFFDFE2FF),
-    background = Color(0xFF0F0F15),
-    onBackground = Color(0xFFE5E4EE),
-    surface = Color(0xFF0F0F15),
-    onSurface = Color(0xFFE5E4EE),
-    surfaceVariant = Color(0xFF232331),
-    onSurfaceVariant = Color(0xFFABA9BF),
-    surfaceContainerLowest = Color(0xFF0A0A0F),
-    surfaceContainerLow = Color(0xFF16161F),
-    surfaceContainer = Color(0xFF1C1C27),
-    surfaceContainerHigh = Color(0xFF242432),
-    surfaceContainerHighest = Color(0xFF2E2E3F),
-    outline = Color(0xFF5D5B72),
-    outlineVariant = Color(0xFF323144),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-)
-
-private val IrisAmoledScheme = IrisDarkScheme.copy(
-    background = Color(0xFF000000),
-    surface = Color(0xFF000000),
-    surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0B0B11),
-    surfaceContainer = Color(0xFF12121A),
-    surfaceContainerHigh = Color(0xFF1A1A25),
-    surfaceContainerHighest = Color(0xFF232331),
-    outlineVariant = Color(0xFF2A293B),
-)
-
-private val IrisLightScheme = lightColorScheme(
-    primary = Color(0xFF4F4CD4),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE1E1FF),
-    onPrimaryContainer = Color(0xFF131066),
-    secondary = Color(0xFF585978),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFDFDFF7),
-    onSecondaryContainer = Color(0xFF171832),
-    tertiary = Color(0xFF4252B0),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFDDE2FF),
-    onTertiaryContainer = Color(0xFF0F1B61),
-    background = Color(0xFFF6F6FC),
-    onBackground = Color(0xFF181822),
-    surface = Color(0xFFF6F6FC),
-    onSurface = Color(0xFF181822),
-    surfaceVariant = Color(0xFFE4E4F2),
-    onSurfaceVariant = Color(0xFF57566D),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFAFAFF),
-    surfaceContainer = Color(0xFFEFEEF9),
-    surfaceContainerHigh = Color(0xFFE7E6F4),
-    surfaceContainerHighest = Color(0xFFDFDEF0),
-    outline = Color(0xFF797791),
-    outlineVariant = Color(0xFFCFCDE3),
-    error = Color(0xFFBA1A1A),
-    onError = Color(0xFFFFFFFF),
-)
-
-private val BloomShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp),
-)
-
-private val BloomTypography = Typography(
-    displaySmall = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp),
-    headlineMedium = TextStyle(fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
-    titleLarge = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-    titleMedium = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-    bodyMedium = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal),
-    labelLarge = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
-    labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
-    labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
-)
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import com.frmewtwo.bloom.data.prefs.AppearanceMode
+import com.frmewtwo.bloom.data.prefs.BloomThemeId
+import com.materialkolor.PaletteStyle
+import com.materialkolor.rememberDynamicColorScheme
 
 @Composable
-fun rememberReducedMotion(): Boolean {
+fun rememberBloomColorScheme(
+    themeId: BloomThemeId,
+    isDark: Boolean,
+    amoledBlack: Boolean,
+    customSeedArgb: Long,
+    contrastLevel: Float,
+): ColorScheme {
     val context = LocalContext.current
-    return remember(context) {
-        runCatching {
-            val scale = Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
+    val baseScheme = if (themeId == BloomThemeId.MATERIAL_YOU && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val dyn = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        if (isDark && amoledBlack) {
+            dyn.copy(
+                background = Color.Black,
+                surface = Color.Black,
+                surfaceContainerLowest = Color.Black,
+                surfaceContainerLow = Color(0xFF0A0A0D),
+                surfaceContainer = Color(0xFF121216),
+                surfaceContainerHigh = Color(0xFF1A1A20),
+                surfaceContainerHighest = Color(0xFF23232A),
             )
-            scale == 0f
-        }.getOrDefault(false)
+        } else {
+            dyn
+        }
+    } else {
+        val seed = BloomAnchors.seedColorFor(themeId, customSeedArgb)
+        val secondary = if (themeId == BloomThemeId.CUSTOM) null else Color(themeId.secondarySwatchArgb)
+        val tertiary = if (themeId == BloomThemeId.CUSTOM) null else Color(themeId.tertiarySwatchArgb)
+        val generated = rememberDynamicColorScheme(
+            seedColor = seed,
+            isDark = isDark,
+            isAmoled = isDark && amoledBlack,
+            secondary = secondary,
+            tertiary = tertiary,
+            style = PaletteStyle.TonalSpot,
+            contrastLevel = contrastLevel.toDouble(),
+        )
+        // Pin exact Orchid Dark reference anchors when contrast is neutral and AMOLED is off
+        if (themeId == BloomThemeId.ORCHID && isDark && !amoledBlack && contrastLevel == 0f) {
+            generated.copy(
+                background = BloomAnchors.OrchidBackground,
+                surface = BloomAnchors.OrchidBackground,
+                surfaceContainerLowest = BloomAnchors.OrchidSurfaceLowest,
+                surfaceContainerLow = Color(0xFF1C1924),
+                surfaceContainer = BloomAnchors.OrchidSurface,
+                surfaceContainerHigh = BloomAnchors.OrchidSurfaceHigh,
+                surfaceContainerHighest = Color(0xFF393046),
+                primary = BloomAnchors.OrchidPrimary,
+                onPrimary = BloomAnchors.OrchidOnPrimary,
+                secondary = BloomAnchors.OrchidSecondary,
+                onSecondary = BloomAnchors.OrchidOnSecondary,
+                tertiary = BloomAnchors.OrchidTertiary,
+                onTertiary = BloomAnchors.OrchidOnTertiary,
+            )
+        } else if (themeId == BloomThemeId.ORCHID && !isDark && contrastLevel == 0f) {
+            generated.copy(
+                background = BloomAnchors.OrchidLightBackground,
+                surface = BloomAnchors.OrchidLightBackground,
+                surfaceContainer = BloomAnchors.OrchidLightSurface,
+                surfaceContainerHigh = BloomAnchors.OrchidLightSurfaceHigh,
+                primary = BloomAnchors.OrchidLightPrimary,
+                secondary = BloomAnchors.OrchidLightSecondary,
+                tertiary = BloomAnchors.OrchidLightTertiary,
+            )
+        } else {
+            generated
+        }
     }
+    return baseScheme
+}
+
+@Composable
+private fun animateBloomColorScheme(target: ColorScheme, reducedMotion: Boolean): ColorScheme {
+    val spec = BloomMotion.colorSpec(reducedMotion)
+    val bg by animateColorAsState(target.background, spec, label = "cs_bg")
+    val surface by animateColorAsState(target.surface, spec, label = "cs_surface")
+    val surfaceLow by animateColorAsState(target.surfaceContainerLow, spec, label = "cs_sclow")
+    val surfaceContainer by animateColorAsState(target.surfaceContainer, spec, label = "cs_sc")
+    val surfaceHigh by animateColorAsState(target.surfaceContainerHigh, spec, label = "cs_schigh")
+    val primary by animateColorAsState(target.primary, spec, label = "cs_primary")
+    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "cs_onprimary")
+    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "cs_pc")
+    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, spec, label = "cs_onpc")
+    val secondary by animateColorAsState(target.secondary, spec, label = "cs_secondary")
+    val secondaryContainer by animateColorAsState(target.secondaryContainer, spec, label = "cs_secc")
+    val tertiary by animateColorAsState(target.tertiary, spec, label = "cs_tertiary")
+    val tertiaryContainer by animateColorAsState(target.tertiaryContainer, spec, label = "cs_tertc")
+    return target.copy(
+        background = bg,
+        surface = surface,
+        surfaceContainerLow = surfaceLow,
+        surfaceContainer = surfaceContainer,
+        surfaceContainerHigh = surfaceHigh,
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary,
+        secondaryContainer = secondaryContainer,
+        tertiary = tertiary,
+        tertiaryContainer = tertiaryContainer,
+    )
 }
 
 @Composable
 fun BloomTheme(
-    themeMode: ThemeMode = ThemeMode.DARK,
+    themeId: BloomThemeId = BloomThemeId.ORCHID,
+    appearanceMode: AppearanceMode = AppearanceMode.DARK,
+    amoledBlack: Boolean = false,
+    customSeedArgb: Long = 0xFFD8C1F2L,
+    contrastLevel: Float = 0f,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
+    val isDark = when (appearanceMode) {
+        AppearanceMode.SYSTEM -> systemDark
+        AppearanceMode.LIGHT -> false
+        AppearanceMode.DARK -> true
+    }
+    val reducedMotion = rememberReducedMotion()
+    val rawScheme = rememberBloomColorScheme(
+        themeId = themeId,
+        isDark = isDark,
+        amoledBlack = amoledBlack,
+        customSeedArgb = customSeedArgb,
+        contrastLevel = contrastLevel,
+    )
+    val animatedScheme = animateBloomColorScheme(rawScheme, reducedMotion)
 
-    val colorScheme = when (themeMode) {
-        ThemeMode.DYNAMIC -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (systemDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            } else {
-                if (systemDark) IrisDarkScheme else IrisLightScheme
-            }
-        }
-        ThemeMode.DARK -> IrisDarkScheme
-        ThemeMode.AMOLED -> IrisAmoledScheme
-        ThemeMode.LIGHT -> IrisLightScheme
+    val semanticColors = if (isDark) {
+        BloomSemanticColors(
+            connected = BloomAnchors.ConnectedDark,
+            connectedContainer = BloomAnchors.ConnectedContainerDark,
+            media = animatedScheme.secondary,
+            mediaContainer = animatedScheme.secondaryContainer.copy(alpha = 0.65f),
+            info = BloomAnchors.InfoDark,
+            infoContainer = BloomAnchors.InfoContainerDark,
+            warning = BloomAnchors.WarningDark,
+            warningContainer = BloomAnchors.WarningContainerDark,
+            mutedError = BloomAnchors.ErrorDark,
+            mutedErrorContainer = BloomAnchors.ErrorContainerDark,
+            ambientGlow = animatedScheme.primary.copy(alpha = 0.085f),
+            subtleBorder = animatedScheme.outlineVariant.copy(alpha = if (amoledBlack) 0.45f else 0.55f),
+        )
+    } else {
+        BloomSemanticColors(
+            connected = BloomAnchors.ConnectedLight,
+            connectedContainer = BloomAnchors.ConnectedContainerLight,
+            media = animatedScheme.secondary,
+            mediaContainer = animatedScheme.secondaryContainer.copy(alpha = 0.72f),
+            info = BloomAnchors.InfoLight,
+            infoContainer = BloomAnchors.InfoContainerLight,
+            warning = BloomAnchors.WarningLight,
+            warningContainer = BloomAnchors.WarningContainerLight,
+            mutedError = BloomAnchors.ErrorLight,
+            mutedErrorContainer = BloomAnchors.ErrorContainerLight,
+            ambientGlow = animatedScheme.primary.copy(alpha = 0.075f),
+            subtleBorder = animatedScheme.outlineVariant.copy(alpha = 0.48f),
+        )
     }
 
-    MaterialExpressiveTheme(
-        colorScheme = colorScheme,
-        motionScheme = MotionScheme.expressive(),
-        shapes = BloomShapes,
-        typography = BloomTypography,
-        content = content,
-    )
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            val ctrl = WindowCompat.getInsetsController(window, view)
+            ctrl.isAppearanceLightStatusBars = !isDark
+            ctrl.isAppearanceLightNavigationBars = !isDark
+        }
+    }
+
+    CompositionLocalProvider(LocalBloomSemanticColors provides semanticColors) {
+        MaterialExpressiveTheme(
+            colorScheme = animatedScheme,
+            motionScheme = MotionScheme.expressive(),
+            shapes = BloomShapes,
+            typography = BloomTypography,
+            content = content,
+        )
+    }
 }

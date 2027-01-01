@@ -56,8 +56,10 @@ object RpcCoordinator {
             if (target == RpcMode.NONE) {
                 _state.value = _state.value.copy(
                     mode = RpcMode.NONE,
-                    connectionState = BloomPresence.Idle,
+                    connectionState = BloomPresence.Paused,
                     isBroadcasting = false,
+                    hasLiveActivity = false,
+                    isPlaybackActive = false,
                     title = "Idle",
                     subtitle = "Choose Media, Apps, or Custom to go live",
                     largeImageUrl = "",
@@ -65,6 +67,7 @@ object RpcCoordinator {
                     startEpochSec = 0L,
                     endEpochSec = 0L,
                     sourcePackage = "",
+                    sourceLabel = "",
                 )
                 return
             }
@@ -75,13 +78,16 @@ object RpcCoordinator {
                 mode = target,
                 generation = gen,
                 isBroadcasting = true,
-                connectionState = BloomPresence.Connected,
-                title = "Starting ${target.label}…",
-                subtitle = "Waiting for activity",
+                hasLiveActivity = false,
+                isPlaybackActive = false,
+                title = "Waiting for ${target.label.lowercase()}",
+                subtitle = "Listening for activity",
                 largeImageUrl = "",
                 smallImageUrl = "",
                 startEpochSec = 0L,
                 endEpochSec = 0L,
+                sourcePackage = "",
+                sourceLabel = "",
             )
             activeJob = onStartSource(target, gen)
         }
@@ -96,6 +102,8 @@ object RpcCoordinator {
                 mode = RpcMode.NONE,
                 connectionState = BloomPresence.Idle,
                 isBroadcasting = false,
+                hasLiveActivity = false,
+                isPlaybackActive = false,
                 title = "Idle",
                 subtitle = "Stopped",
                 largeImageUrl = "",
@@ -103,21 +111,26 @@ object RpcCoordinator {
                 startEpochSec = 0L,
                 endEpochSec = 0L,
                 sourcePackage = "",
+                sourceLabel = "",
             )
         }
     }
 
-    fun forceIdleUi(modeLabel: String = "Stopped") {
+    fun forceIdleUi(modeLabel: String = "Stopped", paused: Boolean = false) {
         _state.value = _state.value.copy(
             mode = RpcMode.NONE,
-            connectionState = BloomPresence.Idle,
+            connectionState = if (paused) BloomPresence.Paused else BloomPresence.Idle,
             isBroadcasting = false,
+            hasLiveActivity = false,
+            isPlaybackActive = false,
             title = "Idle",
             subtitle = modeLabel,
             largeImageUrl = "",
             smallImageUrl = "",
             startEpochSec = 0L,
             endEpochSec = 0L,
+            sourcePackage = "",
+            sourceLabel = "",
         )
     }
 }

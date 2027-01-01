@@ -27,6 +27,10 @@ data class LiveDiagnostics(
     val activeMediaSessionCount: Int = 0,
     val lastApiStatus: String = "idle",
     val lastError: String = "",
+    val isTransportOpen: Boolean = false,
+    val isConnectingAttempt: Boolean = false,
+    val hasPublishedActivity: Boolean = false,
+    val rpcLogEvents: List<String> = emptyList(),
 )
 
 data class ActiveRpcState(
@@ -42,6 +46,12 @@ data class ActiveRpcState(
     val startEpochSec: Long = 0L,
     val endEpochSec: Long = 0L,
     val sourcePackage: String = "",
+    val sourceLabel: String = "",
+    val hasLiveActivity: Boolean = false,
+    val isPlaybackActive: Boolean = false,
+    val lastActiveTitle: String = "",
+    val lastActiveSubtitle: String = "",
+    val lastActiveSource: String = "",
     val diagnostics: LiveDiagnostics = LiveDiagnostics(),
 )
 

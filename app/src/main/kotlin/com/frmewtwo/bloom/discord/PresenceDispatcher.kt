@@ -259,7 +259,32 @@ class PresenceDispatcher(
         }
     }
 
-    suspend fun pauseAndClear(reason: String, disconnectAfterClear: Boolean): RpcAck? {
+    /**
+     * Clears Discord activity while keeping the AIDL session OPEN (used for pause / Waiting for media).
+     */
+    suspend fun clearKeepOpen(reason: String, targetAppId: Long = appId): RpcFrameReply? {
+        val hasSentOrPublished = mutex.withLock {
+            val had = lastSent != null || transport.hasPublishedActivity
+            lastSent = null
+            pendingSlot = null
+            had
+        }
+        if (!hasSentOrPublished) return null
+        return transport.clearActivity(
+            reason = reason,
+            disconnectAfterClear = false,
+            appIdForReconnect = targetAppId,
+        )
+    }
+
+    /**
+     * Clears Discord activity and optionally disconnects/unbinds (used on Stop / NONE / onDestroy).
+     */
+    suspend fun pauseAndClear(
+        reason: String,
+        disconnectAfterClear: Boolean,
+        targetAppId: Long = appId,
+    ): RpcFrameReply? {
         val jobToCancel = mutex.withLock {
             paused = true
             activeGeneration += 1L
@@ -269,6 +294,10 @@ class PresenceDispatcher(
             flushJob.also { flushJob = null }
         }
         jobToCancel?.cancel()
-        return transport.clearActivity(reason, disconnectAfterClear)
+        return transport.clearActivity(
+            reason = reason,
+            disconnectAfterClear = disconnectAfterClear,
+            appIdForReconnect = targetAppId,
+        )
     }
 }

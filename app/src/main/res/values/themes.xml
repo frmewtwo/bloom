@@ -8,5 +8,5 @@
 
     <style name="Theme.Bloom.Splash" parent="Theme.Bloom.Starting" />
 
-    <color name="bloom_canvas_dark">#0F0F15</color>
+    <color name="bloom_canvas_dark">#17151D</color>
 </resources>

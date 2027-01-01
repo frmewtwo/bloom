@@ -22,6 +22,28 @@ enum class RpcMode(val label: String) {
     CUSTOM("Custom"),
 }
 
+enum class BloomThemeId(
+    val label: String,
+    val description: String,
+    val seedArgb: Long,
+    val secondarySwatchArgb: Long,
+    val tertiarySwatchArgb: Long,
+) {
+    ORCHID("Orchid", "Soft lavender, rose & sage", 0xFFD8C1F2L, 0xFFE3B8C9L, 0xFFB5D7C9L),
+    SAKURA("Sakura", "Dusty pink, lilac & peach", 0xFFE8B7CBL, 0xFFD2C1E8L, 0xFFF2CBB5L),
+    BOTANICAL("Botanical", "Soft green, olive & mist", 0xFF9ED1B5L, 0xFFC5CDA0L, 0xFFA4CBE3L),
+    DUSK("Dusk", "Periwinkle, lavender & peach", 0xFFB2BFEFL, 0xFFD1B8E8L, 0xFFEFC6B2L),
+    HONEY("Honey", "Warm yellow, beige & mint", 0xFFEAD493L, 0xFFDFCEB8L, 0xFFAED7C6L),
+    MATERIAL_YOU("Material You", "Follows your wallpaper", 0xFFD8C1F2L, 0xFFE3B8C9L, 0xFFB5D7C9L),
+    CUSTOM("Custom", "Your chosen seed colour", 0xFFD8C1F2L, 0xFFE3B8C9L, 0xFFB5D7C9L),
+}
+
+enum class AppearanceMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark"),
+}
+
 enum class ThemeMode(val label: String) {
     DYNAMIC("Dynamic"),
     DARK("Dark"),
@@ -58,6 +80,14 @@ data class BloomSettings(
     val broadcasting: Boolean = false,
     // Default ON for Media RPC (YouTube/local cover art uploaded to bloom-api, expires after 24h)
     val uploadYouTubeCoverArt: Boolean = true,
+    // Soft Botanical Expressive theme controls
+    val themeId: BloomThemeId = BloomThemeId.ORCHID,
+    val appearanceMode: AppearanceMode = AppearanceMode.DARK,
+    val amoledBlack: Boolean = false,
+    val customSeedArgb: Long = 0xFFD8C1F2L,
+    val contrastLevel: Float = 0f,
+    val artworkDynamicPalette: Boolean = true,
+    // Legacy compatibility mirror
     val themeMode: ThemeMode = ThemeMode.DARK,
     val rpcMode: RpcMode = RpcMode.NONE,
     val discordAppId: Long = BuildConfig.DISCORD_APP_ID,
@@ -82,6 +112,12 @@ class BloomPreferences(private val context: Context) {
         val BROADCASTING = booleanPreferencesKey("broadcasting")
         val UPLOAD_YOUTUBE_ART = booleanPreferencesKey("upload_youtube_cover_art")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val THEME_ID = stringPreferencesKey("theme_id")
+        val APPEARANCE_MODE = stringPreferencesKey("appearance_mode")
+        val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
+        val CUSTOM_SEED_ARGB = longPreferencesKey("custom_seed_argb")
+        val CONTRAST_LEVEL = androidx.datastore.preferences.core.floatPreferencesKey("contrast_level")
+        val ARTWORK_DYNAMIC_PALETTE = booleanPreferencesKey("artwork_dynamic_palette")
         val RPC_MODE = stringPreferencesKey("presence_mode")
         val DISCORD_APP_ID = longPreferencesKey("discord_app_id")
         val BLOOM_API_URL = stringPreferencesKey("bloom_api_url")
@@ -117,11 +153,28 @@ class BloomPreferences(private val context: Context) {
     }
 
     val settings: Flow<BloomSettings> = context.dataStore.data.map { prefs ->
+        val legacyMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+            ?: ThemeMode.DARK
+        val resolvedThemeId = prefs[Keys.THEME_ID]?.let { runCatching { BloomThemeId.valueOf(it) }.getOrNull() }
+            ?: if (legacyMode == ThemeMode.DYNAMIC) BloomThemeId.MATERIAL_YOU else BloomThemeId.ORCHID
+        val resolvedAppearance = prefs[Keys.APPEARANCE_MODE]?.let { runCatching { AppearanceMode.valueOf(it) }.getOrNull() }
+            ?: when (legacyMode) {
+                ThemeMode.LIGHT -> AppearanceMode.LIGHT
+                ThemeMode.DYNAMIC -> AppearanceMode.SYSTEM
+                ThemeMode.DARK, ThemeMode.AMOLED -> AppearanceMode.DARK
+            }
+        val resolvedAmoled = prefs[Keys.AMOLED_BLACK] ?: (legacyMode == ThemeMode.AMOLED)
+
         BloomSettings(
             broadcasting = prefs[Keys.BROADCASTING] ?: false,
             uploadYouTubeCoverArt = prefs[Keys.UPLOAD_YOUTUBE_ART] ?: true,
-            themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
-                ?: ThemeMode.DARK,
+            themeId = resolvedThemeId,
+            appearanceMode = resolvedAppearance,
+            amoledBlack = resolvedAmoled,
+            customSeedArgb = prefs[Keys.CUSTOM_SEED_ARGB] ?: 0xFFD8C1F2L,
+            contrastLevel = (prefs[Keys.CONTRAST_LEVEL] ?: 0f).coerceIn(-0.5f, 1.0f),
+            artworkDynamicPalette = prefs[Keys.ARTWORK_DYNAMIC_PALETTE] ?: true,
+            themeMode = legacyMode,
             rpcMode = prefs[Keys.RPC_MODE]?.let { runCatching { RpcMode.valueOf(it) }.getOrNull() }
                 ?: RpcMode.NONE,
             discordAppId = prefs[Keys.DISCORD_APP_ID]?.takeIf { it > 0L } ?: BuildConfig.DISCORD_APP_ID,
@@ -170,6 +223,33 @@ class BloomPreferences(private val context: Context) {
 
     suspend fun setUploadYouTubeCoverArt(enabled: Boolean) {
         context.dataStore.edit { it[Keys.UPLOAD_YOUTUBE_ART] = enabled }
+    }
+
+    suspend fun setThemeId(id: BloomThemeId) {
+        context.dataStore.edit { it[Keys.THEME_ID] = id.name }
+    }
+
+    suspend fun setAppearanceMode(mode: AppearanceMode) {
+        context.dataStore.edit { it[Keys.APPEARANCE_MODE] = mode.name }
+    }
+
+    suspend fun setAmoledBlack(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AMOLED_BLACK] = enabled }
+    }
+
+    suspend fun setCustomSeedArgb(argb: Long) {
+        context.dataStore.edit {
+            it[Keys.CUSTOM_SEED_ARGB] = argb
+            it[Keys.THEME_ID] = BloomThemeId.CUSTOM.name
+        }
+    }
+
+    suspend fun setContrastLevel(level: Float) {
+        context.dataStore.edit { it[Keys.CONTRAST_LEVEL] = level.coerceIn(-0.5f, 1.0f) }
+    }
+
+    suspend fun setArtworkDynamicPalette(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ARTWORK_DYNAMIC_PALETTE] = enabled }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

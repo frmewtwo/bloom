@@ -14,7 +14,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.isActive
 
-enum class BloomPresence { Idle, Connecting, Connected, Paused }
+enum class BloomPresence { Idle, Connecting, Connected, Paused, Disconnected, Error }
 
 @Composable
 fun BloomMark(
@@ -29,50 +29,114 @@ fun BloomMark(
         state == BloomPresence.Idle -> idle
         state == BloomPresence.Connecting -> connecting
         state == BloomPresence.Connected -> bloom
-        else -> paused
+        state == BloomPresence.Paused -> paused
+        state == BloomPresence.Disconnected -> seed
+        state == BloomPresence.Error -> pressedShape
+        else -> idle
     }
     var from by remember { mutableStateOf(if (reducedMotion) target else seed) }
     var to by remember { mutableStateOf(target) }
     val fraction = remember { Animatable(if (reducedMotion) 1f else 0f) }
     val angle = remember { Animatable(0f) }
-    LaunchedEffect(target, reducedMotion) {
+    val breathe = remember { Animatable(1f) }
+
+    LaunchedEffect(target, state, reducedMotion) {
         val current = FloatArray(from.size) { i -> from[i] + (to[i] - from[i]) * fraction.value }
         from = current
         to = target
         fraction.snapTo(0f)
-        if (reducedMotion) fraction.snapTo(1f)
-        else fraction.animateTo(1f, spring(dampingRatio = .72f, stiffness = 390f))
+        if (reducedMotion) {
+            fraction.snapTo(1f)
+        } else {
+            val spec = if (state == BloomPresence.Connected) {
+                spring<Float>(dampingRatio = 0.60f, stiffness = 340f)
+            } else {
+                spring<Float>(dampingRatio = 0.78f, stiffness = 380f)
+            }
+            fraction.animateTo(1f, spec)
+        }
     }
+
     LaunchedEffect(state, reducedMotion, pressed) {
-        val targetAngle = if (state == BloomPresence.Connecting && !pressed) 6f else 0f
-        if (reducedMotion) angle.snapTo(0f)
-        else angle.animateTo(targetAngle, spring(dampingRatio = 0.78f, stiffness = 360f))
+        val targetAngle = when {
+            pressed -> 0f
+            state == BloomPresence.Error -> -9f
+            state == BloomPresence.Connecting -> 6f
+            else -> 0f
+        }
+        val targetScale = when (state) {
+            BloomPresence.Disconnected -> 0.88f
+            BloomPresence.Paused -> 0.94f
+            else -> 1f
+        }
+        if (reducedMotion) {
+            angle.snapTo(targetAngle)
+            breathe.snapTo(targetScale)
+            return@LaunchedEffect
+        }
+        angle.animateTo(targetAngle, spring(dampingRatio = 0.76f, stiffness = 340f))
+        breathe.animateTo(targetScale, spring(dampingRatio = 0.78f, stiffness = 340f))
+        // Gentle slow breathing morph ONLY while actively connecting
+        if (state == BloomPresence.Connecting && !pressed) {
+            var dir = 1f
+            while (isActive) {
+                breathe.animateTo(
+                    if (dir > 0f) 1.05f else 0.94f,
+                    tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                )
+                angle.animateTo(
+                    if (dir > 0f) 10f else -4f,
+                    tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                )
+                dir = -dir
+            }
+        }
     }
+
     val description = when (state) {
-        BloomPresence.Idle -> "Discord disconnected"
+        BloomPresence.Idle -> "Ready to connect"
         BloomPresence.Connecting -> "Connecting to Discord"
         BloomPresence.Connected -> "Discord connected"
         BloomPresence.Paused -> "Presence paused"
+        BloomPresence.Disconnected -> "Discord disconnected"
+        BloomPresence.Error -> "Connection interrupted"
     }
+    val renderAlpha = when (state) {
+        BloomPresence.Disconnected -> 0.62f
+        BloomPresence.Paused -> 0.82f
+        else -> 1f
+    }
+
+    // Reuse Path instance across frames to avoid GC churn at 120 Hz
+    val reusablePath = remember { Path() }
+
     Canvas(modifier.semantics { contentDescription = description }) {
-        val side = size.minDimension
+        val side = size.minDimension * breathe.value
         val dx = (size.width - side) / 2f
         val dy = (size.height - side) / 2f
-        val t = fraction.value.coerceIn(0f, 1.15f)
+        val t = fraction.value.coerceIn(0f, 1.18f)
         fun v(i: Int) = from[i] + (to[i] - from[i]) * t
         fun x(i: Int) = dx + v(i) * side
-        fun y(i: Int) = dy + v(i) * side
-        val p = Path().apply {
-            fillType = PathFillType.EvenOdd
-            for (start in intArrayOf(0, CONTOUR_SIZE)) {
-                moveTo(x(start), y(start + 1))
-                for (i in start + 2 until start + CONTOUR_SIZE step 6) {
-                    cubicTo(x(i), y(i+1), x(i+2), y(i+3), x(i+4), y(i+5))
-                }
-                close()
+        fun y(i: Int) = dy + v(i + 1) * side
+        reusablePath.reset()
+        reusablePath.fillType = PathFillType.EvenOdd
+        for (start in intArrayOf(0, CONTOUR_SIZE)) {
+            reusablePath.moveTo(x(start), y(start))
+            for (i in start + 2 until start + CONTOUR_SIZE step 6) {
+                reusablePath.cubicTo(
+                    dx + v(i) * side,
+                    dy + v(i + 1) * side,
+                    dx + v(i + 2) * side,
+                    dy + v(i + 3) * side,
+                    dx + v(i + 4) * side,
+                    dy + v(i + 5) * side,
+                )
             }
+            reusablePath.close()
         }
-        rotate(angle.value, pivot = Offset(size.width / 2, size.height / 2)) { drawPath(p, color) }
+        rotate(angle.value, pivot = Offset(size.width / 2f, size.height / 2f)) {
+            drawPath(reusablePath, color.copy(alpha = color.alpha * renderAlpha))
+        }
     }
 }
 private const val CONTOUR_SIZE = 146

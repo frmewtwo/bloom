@@ -14,8 +14,8 @@ android {
         applicationId = "com.frmewtwo.bloom"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.0.0"
+        versionCode = 6
+        versionName = "2.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -89,6 +89,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.compose.material3.expressive)
+    implementation(libs.androidx.graphics.shapes)
+    implementation(libs.androidx.palette.ktx)
+    implementation(libs.material.kolor)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.androidx.room.runtime)

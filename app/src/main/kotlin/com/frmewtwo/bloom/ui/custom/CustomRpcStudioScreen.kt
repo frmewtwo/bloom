@@ -4,8 +4,10 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,13 +15,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -45,17 +48,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.frmewtwo.bloom.artwork.BitmapProcessor
+import com.frmewtwo.bloom.brand.BloomMark
+import com.frmewtwo.bloom.brand.BloomPresence
 import com.frmewtwo.bloom.data.api.BloomApiClient
 import com.frmewtwo.bloom.data.db.CustomPresetEntity
 import com.frmewtwo.bloom.data.prefs.CustomRpcConfig
 import com.frmewtwo.bloom.data.prefs.TimestampMode
 import com.frmewtwo.bloom.discord.ActivityVerb
 import com.frmewtwo.bloom.discord.StatusDisplayMode
-import com.frmewtwo.bloom.ui.components.BloomSectionCard
+import com.frmewtwo.bloom.ui.components.ExpressiveCard
+import com.frmewtwo.bloom.ui.theme.BloomShapeTokens
+import com.frmewtwo.bloom.ui.theme.BloomSpacing
+import com.frmewtwo.bloom.ui.theme.BloomTypeTokens
+import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -139,34 +151,55 @@ fun CustomRpcStudioScreen(
     )
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(
+            start = BloomSpacing.ScreenHorizontal,
+            end = BloomSpacing.ScreenHorizontal,
+            top = BloomSpacing.sm,
+            bottom = BloomSpacing.xxl,
+        ),
+        verticalArrangement = Arrangement.spacedBy(BloomSpacing.md),
     ) {
         item {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(BloomSpacing.xs),
             ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
                 Column {
-                    Text("Custom RPC Studio", style = MaterialTheme.typography.titleLarge)
+                    Text("Custom RPC Studio", style = BloomTypeTokens.ScreenTitle)
                     Text(
-                        "Buttons, artwork, tooltips, timestamps & presets",
-                        style = MaterialTheme.typography.labelSmall,
+                        "Live preview, artwork, buttons & presets",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         }
 
+        // Static live Discord preview (no whole-screen re-animation on keystrokes)
         item {
-            BloomSectionCard {
+            CustomLivePreviewCard(
+                verb = verb,
+                name = name,
+                details = details,
+                state = state,
+                largeImage = largeImage,
+                smallImage = smallImage,
+                btn1Label = btn1Label,
+                btn2Label = btn2Label,
+            )
+        }
+
+        item {
+            ExpressiveCard {
                 Text("Presets", style = MaterialTheme.typography.titleMedium)
                 if (presets.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(BloomSpacing.xs)) {
                         items(presets, key = { it.name }) { preset ->
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -209,14 +242,14 @@ fun CustomRpcStudioScreen(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(BloomSpacing.xs),
                 ) {
                     OutlinedTextField(
                         value = presetName,
                         onValueChange = { presetName = it },
                         label = { Text("Preset name") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = BloomShapeTokens.SmallControl,
                         modifier = Modifier.weight(1f),
                     )
                     Button(
@@ -248,17 +281,17 @@ fun CustomRpcStudioScreen(
                             )
                             Toast.makeText(context, "Saved '$pn'", Toast.LENGTH_SHORT).show()
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                     ) {
-                        Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.BookmarkAdd, contentDescription = "Save preset", modifier = Modifier.size(18.dp))
                     }
                 }
             }
         }
 
         item {
-            BloomSectionCard {
-                Text("Activity Type", style = MaterialTheme.typography.titleMedium)
+            ExpressiveCard {
+                Text("Presence Type", style = MaterialTheme.typography.titleMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(ActivityVerb.entries) { entry ->
                         FilterChip(
@@ -269,7 +302,7 @@ fun CustomRpcStudioScreen(
                         )
                     }
                 }
-                Text("Status Display Type", style = MaterialTheme.typography.titleMedium)
+                Text("Status Display Type", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusDisplayMode.entries.forEach { mode ->
                         FilterChip(
@@ -284,8 +317,8 @@ fun CustomRpcStudioScreen(
         }
 
         item {
-            BloomSectionCard {
-                Text("Text", style = MaterialTheme.typography.titleMedium)
+            ExpressiveCard {
+                Text("Details", style = MaterialTheme.typography.titleMedium)
                 CountedField(name, { name = it.take(128) }, "Name", 128)
                 CountedField(details, { details = it.take(128) }, "Details", 128)
                 CountedField(state, { state = it.take(128) }, "State", 128)
@@ -293,18 +326,19 @@ fun CustomRpcStudioScreen(
         }
 
         item {
-            BloomSectionCard {
+            ExpressiveCard {
                 Text("Artwork (≤128 chars HTTPS)", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = largeImage,
                         onValueChange = { largeImage = it.take(128) },
-                        label = { Text("Large Image URL (${largeImage.length}/128)") },
+                        label = { Text("Large Image (${largeImage.length}/128)") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        isError = largeImage.isNotBlank() && (!largeImage.startsWith("https://") || largeImage.length > 128),
+                        shape = BloomShapeTokens.SmallControl,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(onClick = { largePicker.launch("image/*") }, shape = RoundedCornerShape(12.dp)) {
+                    OutlinedButton(onClick = { largePicker.launch("image/*") }, shape = CircleShape) {
                         Icon(Icons.Rounded.Image, contentDescription = "Pick large image", modifier = Modifier.size(18.dp))
                     }
                 }
@@ -313,24 +347,29 @@ fun CustomRpcStudioScreen(
                     OutlinedTextField(
                         value = smallImage,
                         onValueChange = { smallImage = it.take(128) },
-                        label = { Text("Small Image URL (${smallImage.length}/128)") },
+                        label = { Text("Small Image (${smallImage.length}/128)") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        isError = smallImage.isNotBlank() && (!smallImage.startsWith("https://") || smallImage.length > 128),
+                        shape = BloomShapeTokens.SmallControl,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(onClick = { smallPicker.launch("image/*") }, shape = RoundedCornerShape(12.dp)) {
+                    OutlinedButton(onClick = { smallPicker.launch("image/*") }, shape = CircleShape) {
                         Icon(Icons.Rounded.Image, contentDescription = "Pick small image", modifier = Modifier.size(18.dp))
                     }
                 }
                 CountedField(smallText, { smallText = it.take(128) }, "Small Image Tooltip", 128)
                 if (uploadingSlot != null) {
-                    Text("Uploading $uploadingSlot image as 256px JPEG…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        "Uploading $uploadingSlot image as 256px JPEG…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
 
         item {
-            BloomSectionCard {
+            ExpressiveCard {
                 Text("Timestamps", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TimestampMode.entries.forEach { mode ->
@@ -349,7 +388,7 @@ fun CustomRpcStudioScreen(
                             onValueChange = { customStart = it.filter(Char::isDigit) },
                             label = { Text("Start (Unix sec)") },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = BloomShapeTokens.SmallControl,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f),
                         )
@@ -358,7 +397,7 @@ fun CustomRpcStudioScreen(
                             onValueChange = { customEnd = it.filter(Char::isDigit) },
                             label = { Text("End (Unix sec)") },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = BloomShapeTokens.SmallControl,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f),
                         )
@@ -368,29 +407,175 @@ fun CustomRpcStudioScreen(
         }
 
         item {
-            BloomSectionCard {
+            ExpressiveCard {
                 Text("Buttons (up to 2)", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Discord hides buttons on your own self-view — test from a second account.",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 CountedField(btn1Label, { btn1Label = it.take(32) }, "Button 1 Label", 32)
-                OutlinedTextField(value = btn1Url, onValueChange = { btn1Url = it }, label = { Text("Button 1 URL") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = btn1Url, onValueChange = { btn1Url = it }, label = { Text("Button 1 URL") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
                 CountedField(btn2Label, { btn2Label = it.take(32) }, "Button 2 Label", 32)
-                OutlinedTextField(value = btn2Url, onValueChange = { btn2Url = it }, label = { Text("Button 2 URL") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = btn2Url, onValueChange = { btn2Url = it }, label = { Text("Button 2 URL") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
             }
         }
 
         item {
-            Button(
-                onClick = { onSaveAndApply(currentConfig()) },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(BloomSpacing.xs),
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("Apply & Go Custom", style = MaterialTheme.typography.labelLarge)
+                OutlinedButton(
+                    onClick = {
+                        val d = CustomRpcConfig()
+                        verb = d.verb
+                        displayMode = d.statusDisplayMode
+                        name = d.name
+                        details = d.details
+                        state = d.state
+                        largeImage = d.largeImageUrl
+                        largeText = d.largeText
+                        smallImage = d.smallImageUrl
+                        smallText = d.smallText
+                        tsMode = d.timestampMode
+                        customStart = ""
+                        customEnd = ""
+                        btn1Label = ""
+                        btn1Url = ""
+                        btn2Label = ""
+                        btn2Url = ""
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.height(50.dp),
+                ) {
+                    Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Reset")
+                }
+                Button(
+                    onClick = { onSaveAndApply(currentConfig()) },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Save & Apply", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomLivePreviewCard(
+    verb: ActivityVerb,
+    name: String,
+    details: String,
+    state: String,
+    largeImage: String,
+    smallImage: String,
+    btn1Label: String,
+    btn2Label: String,
+) {
+    ExpressiveCard(
+        shape = BloomShapeTokens.FeatureCard,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ambientTint = LocalBloomSemanticColors.current.ambientGlow,
+        contentPadding = BloomSpacing.md,
+    ) {
+        Text(
+            text = "${verb.label.uppercase()} ${name.ifBlank { "Bloom" }.uppercase()}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(BloomSpacing.sm),
+        ) {
+            Box(modifier = Modifier.size(60.dp)) {
+                if (largeImage.startsWith("https://")) {
+                    AsyncImage(
+                        model = largeImage,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(BloomShapeTokens.Artwork),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(BloomShapeTokens.Artwork)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BloomMark(
+                            state = BloomPresence.Connected,
+                            reducedMotion = true,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+                if (smallImage.startsWith("https://")) {
+                    AsyncImage(
+                        model = smallImage,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .align(Alignment.BottomEnd)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = details.ifBlank { name.ifBlank { "Bloom" } },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (state.isNotBlank()) {
+                    Text(
+                        text = state,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (btn1Label.isNotBlank() || btn2Label.isNotBlank()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(BloomSpacing.xs)) {
+                if (btn1Label.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Text(btn1Label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+                }
+                if (btn2Label.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Text(btn2Label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+                }
             }
         }
     }
@@ -408,7 +593,7 @@ private fun CountedField(
         onValueChange = onValueChange,
         label = { Text("$label (${value.length}/$maxLen)") },
         singleLine = true,
-        shape = RoundedCornerShape(12.dp),
+        shape = BloomShapeTokens.SmallControl,
         modifier = Modifier.fillMaxWidth(),
     )
 }

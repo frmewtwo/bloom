@@ -20,7 +20,13 @@ class MainActivity : ComponentActivity() {
         val app = application as BloomApp
         setContent {
             val settings by app.preferences.settings.collectAsState(initial = BloomSettings())
-            BloomTheme(themeMode = settings.themeMode) {
+            BloomTheme(
+                themeId = settings.themeId,
+                appearanceMode = settings.appearanceMode,
+                amoledBlack = settings.amoledBlack,
+                customSeedArgb = settings.customSeedArgb,
+                contrastLevel = settings.contrastLevel,
+            ) {
                 BloomRoot(app = app, settings = settings)
             }
         }

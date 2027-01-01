@@ -68,7 +68,13 @@ class BloomCoreTests {
         val clearObj = Json.parseToJsonElement(clearRaw).jsonObject
         assertEquals("SET_ACTIVITY", clearObj["cmd"]?.jsonPrimitive?.content)
         assertEquals("n-clear", clearObj["nonce"]?.jsonPrimitive?.content)
-        assertEquals(JsonNull, clearObj["args"]!!.jsonObject["activity"])
+        val clearArgs = clearObj["args"]!!.jsonObject
+        assertEquals("1234", clearArgs["pid"]?.jsonPrimitive?.content)
+        assertFalse("Primary clear frame must omit activity key", clearArgs.containsKey("activity"))
+
+        val fallbackRaw = DiscordIpcProtocol.buildClearActivityNullFallbackFrame(pid = 1234, nonce = "n-fb")
+        val fallbackObj = Json.parseToJsonElement(fallbackRaw).jsonObject
+        assertEquals(JsonNull, fallbackObj["args"]!!.jsonObject["activity"])
     }
 
     @Test
@@ -87,7 +93,154 @@ class BloomCoreTests {
         assertNotNull(errAck)
         assertFalse(errAck!!.ok)
         assertEquals("xyz-999", errAck.nonce)
+        assertEquals(4000, errAck.errorCode)
         assertEquals("Invalid payload", errAck.errorMessage)
+    }
+
+    @Test
+    fun clearExecutor_awaitsAck_andOmitsNullFallbackWhenPrimaryOk() = runTest {
+        val sentFrames = ArrayList<String>()
+        var reconnected = false
+        val (cleared, reply) = com.frmewtwo.bloom.discord.ClearActivityExecutor.execute(
+            pid = 999,
+            isOpen = true,
+            hasPublishedActivity = true,
+            reconnectOnce = {
+                reconnected = true
+                true
+            },
+            sendAndAwait = { nonce, frame ->
+                sentFrames.add(frame)
+                com.frmewtwo.bloom.discord.RpcFrameReply(
+                    nonce = nonce,
+                    cmd = "SET_ACTIVITY",
+                    evt = null,
+                    ok = true,
+                    rawJson = """{"cmd":"SET_ACTIVITY","evt":null,"nonce":"$nonce"}""",
+                )
+            },
+            log = {},
+        )
+        assertTrue(cleared)
+        assertNotNull(reply)
+        assertFalse(reconnected)
+        assertEquals(1, sentFrames.size)
+        assertFalse(Json.parseToJsonElement(sentFrames[0]).jsonObject["args"]!!.jsonObject.containsKey("activity"))
+    }
+
+    @Test
+    fun clearExecutor_fallsBackToActivityNullOnlyOnError() = runTest {
+        val sentFrames = ArrayList<String>()
+        val (cleared, reply) = com.frmewtwo.bloom.discord.ClearActivityExecutor.execute(
+            pid = 999,
+            isOpen = true,
+            hasPublishedActivity = true,
+            reconnectOnce = { false },
+            sendAndAwait = { nonce, frame ->
+                sentFrames.add(frame)
+                if (sentFrames.size == 1) {
+                    com.frmewtwo.bloom.discord.RpcFrameReply(
+                        nonce = nonce,
+                        cmd = "SET_ACTIVITY",
+                        evt = "ERROR",
+                        ok = false,
+                        errorCode = 4000,
+                        errorMessage = "activity required",
+                        rawJson = """{"cmd":"SET_ACTIVITY","evt":"ERROR","data":{"code":4000},"nonce":"$nonce"}""",
+                    )
+                } else {
+                    com.frmewtwo.bloom.discord.RpcFrameReply(
+                        nonce = nonce,
+                        cmd = "SET_ACTIVITY",
+                        evt = null,
+                        ok = true,
+                        rawJson = """{"cmd":"SET_ACTIVITY","evt":null,"nonce":"$nonce"}""",
+                    )
+                }
+            },
+            log = {},
+        )
+        assertTrue(cleared)
+        assertTrue(reply!!.ok)
+        assertEquals(2, sentFrames.size)
+        assertFalse(Json.parseToJsonElement(sentFrames[0]).jsonObject["args"]!!.jsonObject.containsKey("activity"))
+        assertEquals(JsonNull, Json.parseToJsonElement(sentFrames[1]).jsonObject["args"]!!.jsonObject["activity"])
+    }
+
+    @Test
+    fun clearExecutor_reconnectsOnceWhenClosedWithPublishedActivity() = runTest {
+        var reconnectCalls = 0
+        var sentCount = 0
+        val (cleared, _) = com.frmewtwo.bloom.discord.ClearActivityExecutor.execute(
+            pid = 123,
+            isOpen = false,
+            hasPublishedActivity = true,
+            reconnectOnce = {
+                reconnectCalls += 1
+                true
+            },
+            sendAndAwait = { nonce, _ ->
+                sentCount += 1
+                com.frmewtwo.bloom.discord.RpcFrameReply(
+                    nonce = nonce,
+                    cmd = "SET_ACTIVITY",
+                    evt = null,
+                    ok = true,
+                    rawJson = "{}",
+                )
+            },
+            log = {},
+        )
+        assertTrue(cleared)
+        assertEquals(1, reconnectCalls)
+        assertEquals(1, sentCount)
+    }
+
+    @Test
+    fun clearExecutor_skipsReconnectWhenNothingPublished() = runTest {
+        var reconnectCalls = 0
+        val (cleared, reply) = com.frmewtwo.bloom.discord.ClearActivityExecutor.execute(
+            pid = 123,
+            isOpen = false,
+            hasPublishedActivity = false,
+            reconnectOnce = {
+                reconnectCalls += 1
+                true
+            },
+            sendAndAwait = { _, _ -> error("must not send when nothing published") },
+            log = {},
+        )
+        assertTrue(cleared)
+        assertNull(reply)
+        assertEquals(0, reconnectCalls)
+    }
+
+    @Test
+    fun rpcEventRingBuffer_capsAt30Entries() {
+        val ring = com.frmewtwo.bloom.discord.RpcEventRingBuffer(capacity = 30)
+        for (i in 1..45) {
+            ring.add("evt-$i")
+        }
+        val snap = ring.snapshot()
+        assertEquals(30, snap.size)
+        assertEquals("evt-16", snap.first())
+        assertEquals("evt-45", snap.last())
+    }
+
+    @Test
+    fun discordTransport_handleRemoteClosed_setsClosedAndNotOpen() {
+        val transport = com.frmewtwo.bloom.discord.DiscordIpcTransport(
+            android.content.ContextWrapper(null),
+        )
+        var notified = false
+        transport.setStateListener { notified = true }
+        transport.handleRemoteClosed(code = 1006, message = "remote_reset", source = "onClose")
+        assertTrue(transport.closed)
+        assertFalse(transport.isOpen)
+        assertFalse(transport.isConnecting)
+        assertTrue(notified)
+        assertTrue(transport.lastError.contains("1006"))
+        assertTrue(transport.recentEvents().any { it.contains("onClose code=1006") })
     }
 
     @Test

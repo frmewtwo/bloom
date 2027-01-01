@@ -4,6 +4,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +63,12 @@ import com.frmewtwo.bloom.discord.ActivityVerb
 import com.frmewtwo.bloom.discord.StatusDisplayMode
 import com.frmewtwo.bloom.engine.Categorizer
 import com.frmewtwo.bloom.ui.components.BloomHeader
+import com.frmewtwo.bloom.ui.components.SegmentedSectionLabel
+import com.frmewtwo.bloom.ui.theme.BloomMotion
+import com.frmewtwo.bloom.ui.theme.BloomShapeTokens
+import com.frmewtwo.bloom.ui.theme.BloomSpacing
+import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
+import com.frmewtwo.bloom.ui.theme.rememberBloomHaptics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -90,6 +98,7 @@ fun AppsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val haptics = rememberBloomHaptics()
     var apps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
     var filter by remember { mutableStateOf(AppFilter.ALL) }
     var query by remember { mutableStateOf("") }
@@ -138,7 +147,7 @@ fun AppsScreen(
                 app.label.contains(query, ignoreCase = true) ||
                 app.packageName.contains(query, ignoreCase = true)
             val matchesFilter = when (filter) {
-                AppFilter.ALL -> ov?.hidden != true
+                AppFilter.ALL -> true
                 AppFilter.GAMES -> app.isGame
                 AppFilter.MEDIA -> app.isMedia
                 AppFilter.SIDELOADED -> app.isSideloaded
@@ -148,26 +157,39 @@ fun AppsScreen(
         }
     }
 
+    val enabledApps = remember(filtered, overrides) { filtered.filter { overrides[it.packageName]?.hidden != true } }
+    val disabledApps = remember(filtered, overrides) { filtered.filter { overrides[it.packageName]?.hidden == true } }
+
     Column(modifier = modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(
+                start = BloomSpacing.ScreenHorizontal,
+                end = BloomSpacing.ScreenHorizontal,
+                top = BloomSpacing.sm,
+            ),
+            verticalArrangement = Arrangement.spacedBy(BloomSpacing.xs),
         ) {
-            BloomHeader(connectionState = connectionState, subtitle = "Installed apps & overrides")
+            BloomHeader(
+                connectionState = connectionState,
+                subtitle = "Per-app verbs, overrides & visibility",
+            )
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                placeholder = { Text("Search apps") },
+                placeholder = { Text("Search installed apps") },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(AppFilter.entries) { item ->
                     FilterChip(
                         selected = filter == item,
-                        onClick = { filter = item },
+                        onClick = {
+                            haptics.tick()
+                            filter = item
+                        },
                         label = { Text(item.label, style = MaterialTheme.typography.labelMedium) },
                         shape = CircleShape,
                     )
@@ -175,26 +197,69 @@ fun AppsScreen(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(BloomSpacing.xs))
 
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(
+                start = BloomSpacing.ScreenHorizontal,
+                end = BloomSpacing.ScreenHorizontal,
+                bottom = BloomSpacing.NavBottomClearance,
+            ),
+            verticalArrangement = Arrangement.spacedBy(BloomSpacing.SegmentedGap),
+            modifier = Modifier.animateContentSize(animationSpec = BloomMotion.spatialSpring()),
         ) {
-            items(filtered, key = { it.packageName }) { app ->
-                val ov = overrides[app.packageName]
-                AppRow(
-                    item = app,
-                    override = ov,
-                    onToggleHidden = {
-                        onUpsertOverride(
-                            (ov ?: AppOverrideEntity(packageName = app.packageName)).copy(
-                                hidden = !(ov?.hidden ?: false),
-                            ),
-                        )
-                    },
-                    onEdit = { editingApp = app },
-                )
+            if (enabledApps.isNotEmpty() && filter != AppFilter.HIDDEN) {
+                item(key = "hdr_enabled") {
+                    SegmentedSectionLabel(
+                        text = "Enabled (${enabledApps.size})",
+                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                    )
+                }
+                itemsIndexed(enabledApps, key = { _, it -> "en_${it.packageName}" }) { idx, app ->
+                    val ov = overrides[app.packageName]
+                    AppRow(
+                        item = app,
+                        override = ov,
+                        index = idx,
+                        count = enabledApps.size,
+                        onToggleHidden = {
+                            haptics.tick()
+                            onUpsertOverride(
+                                (ov ?: AppOverrideEntity(packageName = app.packageName)).copy(
+                                    hidden = true,
+                                ),
+                            )
+                        },
+                        onEdit = { editingApp = app },
+                    )
+                }
+            }
+
+            if (disabledApps.isNotEmpty()) {
+                item(key = "hdr_disabled") {
+                    SegmentedSectionLabel(
+                        text = "Hidden (${disabledApps.size})",
+                        modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
+                    )
+                }
+                itemsIndexed(disabledApps, key = { _, it -> "dis_${it.packageName}" }) { idx, app ->
+                    val ov = overrides[app.packageName]
+                    AppRow(
+                        item = app,
+                        override = ov,
+                        index = idx,
+                        count = disabledApps.size,
+                        onToggleHidden = {
+                            haptics.tick()
+                            onUpsertOverride(
+                                (ov ?: AppOverrideEntity(packageName = app.packageName)).copy(
+                                    hidden = false,
+                                ),
+                            )
+                        },
+                        onEdit = { editingApp = app },
+                    )
+                }
             }
         }
     }
@@ -217,27 +282,42 @@ fun AppsScreen(
 private fun AppRow(
     item: InstalledAppItem,
     override: AppOverrideEntity?,
+    index: Int,
+    count: Int,
     onToggleHidden: () -> Unit,
     onEdit: () -> Unit,
 ) {
+    val sem = LocalBloomSemanticColors.current
     val iconBitmap = remember(item.packageName) {
-        runCatching { item.icon?.toBitmap(88, 88)?.asImageBitmap() }.getOrNull()
+        runCatching { item.icon?.toBitmap(96, 96)?.asImageBitmap() }.getOrNull()
     }
     val verb = override?.verbOverride?.takeIf { !it.equals("Auto", ignoreCase = true) }
         ?.let { ActivityVerb.fromLabel(it) } ?: item.autoVerb
+    val shape = BloomShapeTokens.segmentedItemShape(index, count)
+
+    val badgeContainer = when (verb) {
+        ActivityVerb.LISTENING, ActivityVerb.WATCHING -> sem.mediaContainer
+        ActivityVerb.PLAYING -> sem.connectedContainer
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+    }
+    val badgeFg = when (verb) {
+        ActivityVerb.LISTENING, ActivityVerb.WATCHING -> sem.media
+        ActivityVerb.PLAYING -> sem.connected
+        else -> MaterialTheme.colorScheme.primary
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        shape = shape,
+        border = BorderStroke(0.5.dp, sem.subtleBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .clickable(onClick = onEdit),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -246,14 +326,14 @@ private fun AppRow(
                     bitmap = iconBitmap,
                     contentDescription = item.label,
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp)),
+                        .size(42.dp)
+                        .clip(BloomShapeTokens.IconTile),
                 )
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = override?.customName?.takeIf { it.isNotBlank() } ?: item.label,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -262,34 +342,39 @@ private fun AppRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        shape = RoundedCornerShape(6.dp),
+                        color = badgeContainer,
+                        contentColor = badgeFg,
+                        shape = RoundedCornerShape(8.dp),
                     ) {
                         Text(
                             text = verb.label,
                             style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         )
                     }
                     Text(
                         text = override?.customTitle?.takeIf { it.isNotBlank() } ?: item.packageName,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Customize app", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = onEdit, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    Icons.Rounded.Edit,
+                    contentDescription = "Customize app",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            IconButton(onClick = onToggleHidden, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onToggleHidden, modifier = Modifier.size(40.dp)) {
                 Icon(
                     imageVector = if (override?.hidden == true) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                     contentDescription = if (override?.hidden == true) "Unhide" else "Hide",
                     modifier = Modifier.size(18.dp),
-                    tint = if (override?.hidden == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (override?.hidden == true) sem.mutedError else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -322,12 +407,12 @@ private fun AppOverrideBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = BloomSpacing.lg)
                 .navigationBarsPadding()
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(bottom = BloomSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(BloomSpacing.sm),
         ) {
-            Text(app.label, style = MaterialTheme.typography.titleLarge)
+            Text(app.label, style = MaterialTheme.typography.headlineSmall)
             Text(
                 text = "Templates: {app}, {title}, {artist}, {album}",
                 style = MaterialTheme.typography.labelSmall,
@@ -339,11 +424,11 @@ private fun AppOverrideBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Hide / Exclude app", style = MaterialTheme.typography.bodyLarge)
+                Text("Hide / Exclude app", style = MaterialTheme.typography.titleMedium)
                 Switch(checked = hidden, onCheckedChange = { hidden = it })
             }
 
-            Text("Activity Type", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Activity Type", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val options = listOf("Auto") + ActivityVerb.entries.map { it.label }
                 items(options) { opt ->
@@ -356,7 +441,7 @@ private fun AppOverrideBottomSheet(
                 }
             }
 
-            Text("Status Display Type", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Status Display Type", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
                     FilterChip(
@@ -376,11 +461,11 @@ private fun AppOverrideBottomSheet(
                 }
             }
 
-            OutlinedTextField(value = customName, onValueChange = { customName = it.take(128) }, label = { Text("Custom Name") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = customTitle, onValueChange = { customTitle = it.take(128) }, label = { Text("Custom Details / Title") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = customDetails, onValueChange = { customDetails = it.take(128) }, label = { Text("Custom State / Subtitle") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = largeImg, onValueChange = { largeImg = it.take(128) }, label = { Text("Large Image URL (≤128 https://)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = smallImg, onValueChange = { smallImg = it.take(128) }, label = { Text("Small Image URL (≤128 https://)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = customName, onValueChange = { customName = it.take(128) }, label = { Text("Custom Name") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = customTitle, onValueChange = { customTitle = it.take(128) }, label = { Text("Custom Details / Title") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = customDetails, onValueChange = { customDetails = it.take(128) }, label = { Text("Custom State / Subtitle") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = largeImg, onValueChange = { largeImg = it.take(128) }, label = { Text("Large Image URL (≤128 https://)") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = smallImg, onValueChange = { smallImg = it.take(128) }, label = { Text("Small Image URL (≤128 https://)") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
 
             Button(
                 onClick = {
@@ -398,8 +483,10 @@ private fun AppOverrideBottomSheet(
                         ),
                     )
                 },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
             ) {
                 Text("Save Override", style = MaterialTheme.typography.labelLarge)
             }
