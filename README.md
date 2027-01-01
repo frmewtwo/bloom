@@ -7,30 +7,30 @@
 
 <br>
 
-**Let your Discord presence reflect what you're doing.**
+**A little more you, on Discord.**
 
-A native Android Rich Presence client, built with Material 3 Expressive.
+Native Rich Presence for Android. Designed with Material 3 Expressive.
 
 <br>
 
-<a href="https://github.com/frmewtwo/bloom/releases/latest"><img src="assets/readme/download.svg" width="31%" alt="Download APK"></a>
-<a href="https://github.com/frmewtwo/bloom/tree/main/app"><img src="assets/readme/source.svg" width="31%" alt="Source code"></a>
-<a href="https://github.com/frmewtwo/bloom/issues"><img src="assets/readme/issues.svg" width="31%" alt="Report an issue"></a>
+<a href="https://github.com/frmewtwo/bloom/releases/latest"><img src="assets/readme/download.svg" width="32%" alt="Download APK"></a>
+<a href="https://github.com/frmewtwo/bloom/tree/main/app"><img src="assets/readme/source.svg" width="32%" alt="Source code"></a>
+<a href="https://github.com/frmewtwo/bloom/issues"><img src="assets/readme/issues.svg" width="32%" alt="Report an issue"></a>
 
 <br><br>
 
-<a href="https://developer.android.com/"><img src="assets/readme/android.svg" alt="Android 8.0+" height="28"></a>
-<a href="https://kotlinlang.org/"><img src="assets/readme/kotlin.svg" alt="Kotlin" height="28"></a>
-<a href="https://m3.material.io/"><img src="assets/readme/m3e.svg" alt="Material 3 Expressive" height="28"></a>
+<a href="https://developer.android.com/"><img src="assets/readme/android.svg" alt="Android 8.0+" height="30"></a>
+<a href="https://kotlinlang.org/"><img src="assets/readme/kotlin.svg" alt="Kotlin" height="30"></a>
+<a href="https://m3.material.io/"><img src="assets/readme/m3e.svg" alt="Material 3 Expressive" height="30"></a>
 <br>
-<a href="#under-the-hood"><img src="assets/readme/rpc.svg" alt="Direct AIDL RPC" height="28"></a>
-<a href="LICENSE"><img src="assets/readme/licencegplv3.svg" alt="GPL-3.0" height="28"></a>
+<a href="#under-the-hood"><img src="assets/readme/rpc.svg" alt="Direct AIDL RPC" height="30"></a>
+<a href="LICENSE"><img src="assets/readme/licencegplv3.svg" alt="GPL-3.0" height="30"></a>
 
 <br>
 
 [Features](#experience) · [Getting started](#getting-started) · [Privacy](#privacy--permissions) · [Build](#build-from-source)
 
-<sub>Android 8.0+ · ARM64 · Open source</sub>
+<sub>Android 8.0+ · ARM64 · No ads · No user tokens</sub>
 
 </div>
 
@@ -38,40 +38,27 @@ A native Android Rich Presence client, built with Material 3 Expressive.
 
 ## <img src="assets/readme/flower.svg" width="23" height="23" align="top" alt=""> Experience
 
-Bloom brings automatic media and app activity to your Discord profile, alongside a studio for creating your own Rich Presence. Switch between modes from one interface, with expressive shapes, Soft Botanical palettes, Material You dynamic colors and an AMOLED theme.
+Share what you're listening to, watching or using — or create a presence of your own. Bloom gives you three modes, wrapped in a native, expressive Android interface.
 
-<table width="100%">
-  <tr>
-    <td width="50%" valign="top">
-      <h3><img src="assets/readme/spark.svg" width="19" height="19" alt=""> Media</h3>
-      Share what you're listening to or watching. Bloom reads Android media sessions and notifications to discover titles, artists and artwork when available.
-    </td>
-    <td width="50%" valign="top">
-      <h3><img src="assets/readme/clover.svg" width="19" height="19" alt=""> Apps</h3>
-      Show the app you're using through Android Usage Access. Optional Accessibility support can make app switching more responsive.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3><img src="assets/readme/flower.svg" width="19" height="19" alt=""> Custom Studio</h3>
-      Create your own activity with custom verbs, status display modes, timestamps, artwork and up to two buttons. Save your favorite presets locally.
-    </td>
-    <td width="50%" valign="top">
-      <h3><img src="assets/readme/spark.svg" width="19" height="19" alt=""> Per-app controls</h3>
-      Customize app names, activity templates, verbs and artwork, or hide individual apps from your presence.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3><img src="assets/readme/clover.svg" width="19" height="19" alt=""> Made for Android</h3>
-      Native Jetpack Compose UI with Material 3 Expressive, Soft Botanical colors, dynamic theming and true-black AMOLED mode.
-    </td>
-    <td width="50%" valign="top">
-      <h3><img src="assets/readme/flower.svg" width="19" height="19" alt=""> Direct Discord RPC</h3>
-      Communicates with Discord's Android app over AIDL IPC, without requesting a Discord user token or using a self-bot Gateway connection.
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="assets/readme/mode-media.svg" width="32%" alt="Media mode">
+  <img src="assets/readme/mode-apps.svg" width="32%" alt="Apps mode">
+  <img src="assets/readme/mode-custom.svg" width="32%" alt="Custom mode">
+</p>
+
+**Media** — Detect titles, artists and artwork from Android media sessions and notifications, when available.
+
+**Apps** — Share the app you're using through Usage Access, with optional Accessibility support for faster app switching.
+
+**Custom** — Set your own activity, verb, status display, timestamps, artwork and up to two buttons. Save presets locally and reuse them whenever you like.
+
+### The details
+
+| | |
+| :--- | :--- |
+| <img src="assets/readme/flower.svg" width="18" alt=""> **Expressive by design** | Soft Botanical palettes, Material You dynamic colors and an AMOLED theme. |
+| <img src="assets/readme/clover.svg" width="18" alt=""> **Per-app controls** | Custom names, templates, verbs and artwork. Hide any app from your presence. |
+| <img src="assets/readme/spark.svg" width="18" alt=""> **Direct Discord connection** | Android AIDL IPC. No Discord user tokens or self-bot Gateway connection. |
 
 <p align="center"><img src="assets/readme/divider.svg" width="100%" alt=""></p>
 
@@ -187,6 +174,6 @@ Bloom is licensed under the [GNU General Public License v3.0](LICENSE). It is an
 
 **bloom.**
 
-<sub>README inspired by <a href="https://github.com/shreyagarwal72/petal">Petal</a> and <a href="https://github.com/frmewtwo/Native-Anime-Android">still.</a><br>Material badges from Petal and <a href="https://github.com/ziadOUA/m3-Markdown-Badges">m3-Markdown-Badges</a>.</sub>
+<sub>Rich Presence, made personal.</sub>
 
 </div>
