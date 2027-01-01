@@ -9,7 +9,6 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.frmewtwo.bloom.BuildConfig
 import com.frmewtwo.bloom.discord.ActivityVerb
-import com.frmewtwo.bloom.discord.ConnectionMode
 import com.frmewtwo.bloom.discord.StatusDisplayMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -57,17 +56,13 @@ data class CustomRpcConfig(
 
 data class BloomSettings(
     val broadcasting: Boolean = false,
-    val uploadLocalBitmaps: Boolean = false,
-    val dynamicColor: Boolean = true,
-    val themeMode: ThemeMode = ThemeMode.DYNAMIC,
+    // Default ON for Media RPC (YouTube/local cover art uploaded to bloom-api, expires after 24h)
+    val uploadYouTubeCoverArt: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val rpcMode: RpcMode = RpcMode.NONE,
-    val connectionMode: ConnectionMode = ConnectionMode.DIRECT_RPC,
     val discordAppId: Long = BuildConfig.DISCORD_APP_ID,
     val bloomApiUrl: String = BuildConfig.DEFAULT_BLOOM_API_URL,
     val bloomApiKey: String = "",
-    val oauthAccessToken: String = "",
-    val oauthRefreshToken: String = "",
-    val oauthExpiresAtEpochSec: Long = 0L,
     // Detection tuning
     val usagePollIntervalMs: Long = 1_000L,
     val launcherGraceHoldMs: Long = 2_000L,
@@ -79,24 +74,18 @@ data class BloomSettings(
     val showPausedMedia: Boolean = false,
     val pausedMediaTimeoutSec: Int = 60,
     val pauseOnScreenOff: Boolean = true,
-    // Rich Custom RPC config
     val customRpc: CustomRpcConfig = CustomRpcConfig(),
 )
 
 class BloomPreferences(private val context: Context) {
     private object Keys {
         val BROADCASTING = booleanPreferencesKey("broadcasting")
-        val UPLOAD_LOCAL_BITMAPS = booleanPreferencesKey("upload_local_bitmaps")
-        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val UPLOAD_YOUTUBE_ART = booleanPreferencesKey("upload_youtube_cover_art")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val RPC_MODE = stringPreferencesKey("presence_mode")
-        val CONNECTION_MODE = stringPreferencesKey("connection_mode")
         val DISCORD_APP_ID = longPreferencesKey("discord_app_id")
         val BLOOM_API_URL = stringPreferencesKey("bloom_api_url")
         val BLOOM_API_KEY = stringPreferencesKey("bloom_api_key")
-        val OAUTH_ACCESS_TOKEN = stringPreferencesKey("oauth_access_token")
-        val OAUTH_REFRESH_TOKEN = stringPreferencesKey("oauth_refresh_token")
-        val OAUTH_EXPIRES_AT = longPreferencesKey("oauth_expires_at")
 
         val USAGE_POLL_MS = longPreferencesKey("usage_poll_ms")
         val LAUNCHER_GRACE_MS = longPreferencesKey("launcher_grace_ms")
@@ -130,21 +119,15 @@ class BloomPreferences(private val context: Context) {
     val settings: Flow<BloomSettings> = context.dataStore.data.map { prefs ->
         BloomSettings(
             broadcasting = prefs[Keys.BROADCASTING] ?: false,
-            uploadLocalBitmaps = prefs[Keys.UPLOAD_LOCAL_BITMAPS] ?: false,
-            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
+            uploadYouTubeCoverArt = prefs[Keys.UPLOAD_YOUTUBE_ART] ?: true,
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.DARK,
             rpcMode = prefs[Keys.RPC_MODE]?.let { runCatching { RpcMode.valueOf(it) }.getOrNull() }
                 ?: RpcMode.NONE,
-            connectionMode = prefs[Keys.CONNECTION_MODE]?.let { runCatching { ConnectionMode.valueOf(it) }.getOrNull() }
-                ?: ConnectionMode.DIRECT_RPC,
             discordAppId = prefs[Keys.DISCORD_APP_ID]?.takeIf { it > 0L } ?: BuildConfig.DISCORD_APP_ID,
             bloomApiUrl = prefs[Keys.BLOOM_API_URL]?.takeIf { it.isNotBlank() }
                 ?: BuildConfig.DEFAULT_BLOOM_API_URL,
             bloomApiKey = prefs[Keys.BLOOM_API_KEY] ?: "",
-            oauthAccessToken = prefs[Keys.OAUTH_ACCESS_TOKEN] ?: "",
-            oauthRefreshToken = prefs[Keys.OAUTH_REFRESH_TOKEN] ?: "",
-            oauthExpiresAtEpochSec = prefs[Keys.OAUTH_EXPIRES_AT] ?: 0L,
             usagePollIntervalMs = (prefs[Keys.USAGE_POLL_MS] ?: 1_000L).coerceIn(500L, 3_000L),
             launcherGraceHoldMs = (prefs[Keys.LAUNCHER_GRACE_MS] ?: 2_000L).coerceIn(1_000L, 5_000L),
             defaultStatusDisplayMode = StatusDisplayMode.fromSdkValue(
@@ -185,12 +168,8 @@ class BloomPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.BROADCASTING] = enabled }
     }
 
-    suspend fun setUploadLocalBitmaps(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.UPLOAD_LOCAL_BITMAPS] = enabled }
-    }
-
-    suspend fun setDynamicColor(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
+    suspend fun setUploadYouTubeCoverArt(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.UPLOAD_YOUTUBE_ART] = enabled }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -199,10 +178,6 @@ class BloomPreferences(private val context: Context) {
 
     suspend fun setRpcMode(mode: RpcMode) {
         context.dataStore.edit { it[Keys.RPC_MODE] = mode.name }
-    }
-
-    suspend fun setConnectionMode(mode: ConnectionMode) {
-        context.dataStore.edit { it[Keys.CONNECTION_MODE] = mode.name }
     }
 
     suspend fun setDiscordAppId(appId: Long) {
@@ -214,23 +189,6 @@ class BloomPreferences(private val context: Context) {
         context.dataStore.edit {
             it[Keys.BLOOM_API_URL] = url.trim().trimEnd('/').ifBlank { BuildConfig.DEFAULT_BLOOM_API_URL }
             it[Keys.BLOOM_API_KEY] = key.trim()
-        }
-    }
-
-    suspend fun setOAuthTokens(accessToken: String, refreshToken: String, expiresInSec: Long) {
-        val expiresAt = if (expiresInSec > 0L) (System.currentTimeMillis() / 1000L) + expiresInSec else 0L
-        context.dataStore.edit {
-            it[Keys.OAUTH_ACCESS_TOKEN] = accessToken.trim()
-            it[Keys.OAUTH_REFRESH_TOKEN] = refreshToken.trim()
-            it[Keys.OAUTH_EXPIRES_AT] = expiresAt
-        }
-    }
-
-    suspend fun clearOAuthTokens() {
-        context.dataStore.edit {
-            it[Keys.OAUTH_ACCESS_TOKEN] = ""
-            it[Keys.OAUTH_REFRESH_TOKEN] = ""
-            it[Keys.OAUTH_EXPIRES_AT] = 0L
         }
     }
 

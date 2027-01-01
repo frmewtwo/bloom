@@ -17,17 +17,16 @@ data class ActiveMediaEvent(
 )
 
 data class LiveDiagnostics(
-    val sdkMode: String = "Direct RPC",
-    val connectionStatus: String = "idle",
-    val authState: String = "signed_out",
-    val lastClientResult: String = "none",
+    val transport: String = "AIDL (IDiscordRpcService)",
+    val connectedPackage: String = "-",
+    val lastRpcAction: String = "idle",
+    val lastAckJson: String = "none",
     val lastLargeImage: String = "",
     val lastSmallImage: String = "",
     val activeDetectorSource: String = "idle",
     val activeMediaSessionCount: Int = 0,
     val lastApiStatus: String = "idle",
-    val lastTeardownEvent: String = "none",
-    val lastNativeError: String = "",
+    val lastError: String = "",
 )
 
 data class ActiveRpcState(

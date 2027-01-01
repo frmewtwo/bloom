@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import androidx.compose.material3.Switch
 import com.frmewtwo.bloom.brand.BloomMark
 import com.frmewtwo.bloom.data.db.RecentActivityEntity
 import com.frmewtwo.bloom.data.prefs.RpcMode
@@ -69,9 +70,11 @@ import kotlinx.coroutines.delay
 @Composable
 fun HomeScreen(
     state: ActiveRpcState,
+    uploadYouTubeCoverArt: Boolean,
     recents: List<RecentActivityEntity>,
     onSelectMode: (RpcMode) -> Unit,
     onStopAll: () -> Unit,
+    onSetUploadYouTubeCoverArt: (Boolean) -> Unit,
     onOpenCustomStudio: () -> Unit,
     onRecentClick: (RecentActivityEntity) -> Unit,
     modifier: Modifier = Modifier,
@@ -116,6 +119,31 @@ fun HomeScreen(
                         if (state.mode == target) onStopAll() else onSelectMode(target)
                     },
                 )
+            }
+        }
+
+        if (state.mode == RpcMode.MEDIA) {
+            item {
+                BloomSectionCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Upload YouTube / local cover art", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Music uses iTunes/Deezer first. Video thumbnails are sent to bloom-api (256×256 JPEG) and expire after 24h.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = uploadYouTubeCoverArt,
+                            onCheckedChange = onSetUploadYouTubeCoverArt,
+                        )
+                    }
+                }
             }
         }
 
@@ -231,13 +259,13 @@ private fun PresenceHeroCard(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = if (state.mode == RpcMode.NONE) state.diagnostics.sdkMode else "${state.mode.label} • ${state.diagnostics.sdkMode}",
+                    text = if (state.mode == RpcMode.NONE) state.diagnostics.transport else "${state.mode.label} • AIDL RPC",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Text(
-                text = "gen ${state.generation}",
+                text = state.diagnostics.connectedPackage.takeIf { it != "-" } ?: "disconnected",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

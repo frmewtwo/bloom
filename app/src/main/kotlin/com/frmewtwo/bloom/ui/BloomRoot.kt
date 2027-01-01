@@ -113,9 +113,13 @@ fun BloomRoot(app: BloomApp, settings: BloomSettings) {
                     when (tab) {
                         BloomTab.HOME -> HomeScreen(
                             state = state,
+                            uploadYouTubeCoverArt = settings.uploadYouTubeCoverArt,
                             recents = recents,
                             onSelectMode = { mode -> BloomService.setMode(context, mode) },
                             onStopAll = { BloomService.pause(context) },
+                            onSetUploadYouTubeCoverArt = { enabled ->
+                                scope.launch { app.preferences.setUploadYouTubeCoverArt(enabled) }
+                            },
                             onOpenCustomStudio = { showCustomStudio = true },
                             onRecentClick = { item ->
                                 scope.launch {
@@ -145,9 +149,8 @@ fun BloomRoot(app: BloomApp, settings: BloomSettings) {
                             nlsConnected = nlsConnected,
                             diagnostics = state.diagnostics,
                             apiClient = app.apiClient,
-                            onSetConnectionMode = { scope.launch { app.preferences.setConnectionMode(it) } },
+                            discordTransport = app.discordTransport,
                             onSetDiscordAppId = { scope.launch { app.preferences.setDiscordAppId(it) } },
-                            onClearOAuthTokens = { scope.launch { app.preferences.clearOAuthTokens() } },
                             onSetUsagePollMs = { scope.launch { app.preferences.setUsagePollIntervalMs(it) } },
                             onSetLauncherGraceMs = { scope.launch { app.preferences.setLauncherGraceHoldMs(it) } },
                             onSetDefaultStatusDisplay = { scope.launch { app.preferences.setDefaultStatusDisplayMode(it) } },
@@ -158,7 +161,7 @@ fun BloomRoot(app: BloomApp, settings: BloomSettings) {
                             onSetPausedMediaTimeoutSec = { scope.launch { app.preferences.setPausedMediaTimeoutSec(it) } },
                             onSetPauseOnScreenOff = { scope.launch { app.preferences.setPauseOnScreenOff(it) } },
                             onSetThemeMode = { scope.launch { app.preferences.setThemeMode(it) } },
-                            onSetUploadLocalBitmaps = { scope.launch { app.preferences.setUploadLocalBitmaps(it) } },
+                            onSetUploadYouTubeCoverArt = { scope.launch { app.preferences.setUploadYouTubeCoverArt(it) } },
                             onSaveApiConfig = { url, key -> scope.launch { app.preferences.setBloomApiConfig(url, key) } },
                             onClearArtworkCache = { app.artworkPipeline.clearCaches() },
                         )

@@ -13,22 +13,10 @@
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- Remove unused microphone/voice permissions merged from Discord Social SDK AAR -->
-    <uses-permission
-        android:name="android.permission.RECORD_AUDIO"
-        tools:node="remove" />
-    <uses-permission
-        android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"
-        tools:node="remove" />
-    <uses-permission
-        android:name="android.permission.MODIFY_AUDIO_SETTINGS"
-        tools:node="remove" />
-
     <queries>
         <package android:name="com.discord" />
-        <intent>
-            <action android:name="android.support.customtabs.action.CustomTabsService" />
-        </intent>
+        <package android:name="com.discord.canary" />
+        <package android:name="com.discord.ptb" />
         <intent>
             <action android:name="com.discord.socialsdk.rpc.IDiscordRpcService" />
         </intent>
@@ -48,27 +36,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Bloom">
 
-        <!-- Remove unused Discord voice foreground service merged from AAR -->
-        <service
-            android:name="com.discord.socialsdk.ForegroundService"
-            tools:node="remove" />
-
-        <!-- Discord Social SDK built-in OAuth2 callback receiver -->
-        <activity
-            android:name="com.discord.socialsdk.AuthenticationActivity"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="discord-1588226588334620813"
-                    android:path="/authorize/callback" />
-            </intent-filter>
-        </activity>
-
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -87,7 +54,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-controlled real-time Discord Rich Presence activity detection and RPC broadcast" />
+                android:value="User-controlled real-time Discord Rich Presence activity detection and AIDL RPC broadcast" />
         </service>
 
         <service

@@ -4,7 +4,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,35 +33,6 @@ enum class StatusDisplayMode(val sdkValue: Int, val label: String) {
     }
 }
 
-enum class ConnectionMode(val label: String) {
-    DIRECT_RPC("Direct RPC"),
-    OAUTH2("OAuth2"),
-}
-
-/**
- * Pure Kotlin helper determining the UI BloomPresence state for Direct RPC vs OAuth2.
- * In Direct RPC mode we NEVER stall on OAuth Status::Ready.
- */
-object ConnectionStateMapper {
-    fun resolve(
-        isBroadcasting: Boolean,
-        connectionMode: ConnectionMode,
-        directRpcActive: Boolean,
-        nativeStatus: Int,
-        lastResultErrorType: Int,
-    ): String {
-        if (!isBroadcasting) return "idle"
-        if (connectionMode == ConnectionMode.DIRECT_RPC) {
-            return if (directRpcActive) "connected" else "connecting"
-        }
-        return when (nativeStatus) {
-            2, 3 -> "connected"
-            1, 4, 6 -> "connecting"
-            else -> if (lastResultErrorType != 0) "idle" else "connecting"
-        }
-    }
-}
-
 /**
  * Pure Kotlin template expander for per-app overrides: {app}, {title}, {artist}, {album}.
  */
@@ -89,9 +59,6 @@ data class PresenceButton(
     val url: String,
 )
 
-/**
- * Pure Kotlin representation of a Discord Rich Presence payload.
- */
 data class PresencePayload(
     val name: String,
     val verb: ActivityVerb,
@@ -111,7 +78,7 @@ data class PresencePayload(
 )
 
 /**
- * Validation helpers enforced before any image URL, button, or text crosses JNI.
+ * Validation helpers enforced before any image URL, button, or text enters IPC JSON.
  */
 object PresenceValidator {
     const val MAX_IMAGE_URL_LEN = 128
@@ -151,8 +118,7 @@ object PresenceValidator {
 }
 
 /**
- * Sliding-window token bucket capping Discord Rich Presence updates at 4 per 20 seconds,
- * reserving 1 slot for instant clear so teardown is never rate-limited.
+ * Sliding-window token bucket capping updates at 4 per 20 seconds so Discord IPC stays healthy.
  */
 class PresenceRateLimiter(
     private val maxUpdatesPerWindow: Int = 4,
@@ -190,51 +156,38 @@ class PresenceRateLimiter(
     private fun prune(now: Long) {
         val cutoff = now - windowMs
         while (timestamps.isNotEmpty() && timestamps[0] <= cutoff) {
-            // Avoid API 35 MutableList.removeFirst() NoSuchMethodError
             timestamps.removeAt(0)
         }
     }
 }
 
 /**
- * Single-slot latest-wins conflation dispatcher + 75 ms callback pump for Discord Social SDK.
+ * Single-slot latest-wins conflation dispatcher sending through Pure Kotlin `DiscordIpcTransport`.
  */
 class PresenceDispatcher(
     private val scope: CoroutineScope,
+    private val transport: DiscordIpcTransport,
     private val rateLimiter: PresenceRateLimiter = PresenceRateLimiter(),
 ) {
     private val mutex = Mutex()
+
     @Volatile
     private var activeGeneration: Long = 0L
+
     @Volatile
     private var paused: Boolean = true
+
+    @Volatile
+    private var appId: Long = 0L
+
     private var pendingSlot: Pair<Long, PresencePayload>? = null
     private var lastSent: PresencePayload? = null
-    private var pumpJob: Job? = null
     private var flushJob: Job? = null
 
-    fun startCallbackPump() {
-        if (pumpJob?.isActive == true) return
-        pumpJob = scope.launch(Dispatchers.IO) {
-            while (isActive) {
-                if (DiscordBridge.isLibraryLoaded) {
-                    DiscordBridge.nativeRunCallbacks()
-                }
-                delay(35L)
-            }
-        }
-    }
-
-    fun stopCallbackPump() {
-        pumpJob?.cancel()
-        pumpJob = null
-        flushJob?.cancel()
-        flushJob = null
-    }
-
-    suspend fun beginGeneration(nativeGen: Long) {
+    suspend fun beginGeneration(nextGen: Long, targetAppId: Long) {
         mutex.withLock {
-            activeGeneration = nativeGen
+            activeGeneration = nextGen
+            appId = targetAppId
             paused = false
             pendingSlot = null
             lastSent = null
@@ -256,6 +209,7 @@ class PresenceDispatcher(
         )
         mutex.withLock {
             if (paused || generation != activeGeneration) return
+            // Strict semantic diffing: never re-send identical payloads
             if (lastSent == sanitized) return
             pendingSlot = generation to sanitized
             if (flushJob?.isActive != true) {
@@ -294,47 +248,27 @@ class PresenceDispatcher(
                 continue
             }
             val (gen, next) = pair
-            if (DiscordBridge.isLibraryLoaded) {
-                val rc = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
-                    DiscordBridge.nativeUpdatePresence(
-                        expectedGeneration = gen,
-                        name = next.name,
-                        typeInt = next.verb.sdkType,
-                        statusDisplayTypeInt = next.statusDisplayMode.sdkValue,
-                        details = next.details,
-                        state = next.state,
-                        largeImage = next.largeImageUrl,
-                        largeText = next.largeText,
-                        smallImage = next.smallImageUrl,
-                        smallText = next.smallText,
-                        startEpochSec = next.startEpochSec,
-                        endEpochSec = next.endEpochSec,
-                        btn1Label = next.button1?.label.orEmpty(),
-                        btn1Url = next.button1?.url.orEmpty(),
-                        btn2Label = next.button2?.label.orEmpty(),
-                        btn2Url = next.button2?.url.orEmpty(),
-                    )
-                } ?: -2
-                if (rc == 0 || rc == 1) {
-                    mutex.withLock {
-                        if (!paused && gen == activeGeneration) {
-                            lastSent = next
-                        }
+            val ack = transport.sendActivity(appId, next)
+            if (ack != null && ack.ok) {
+                mutex.withLock {
+                    if (!paused && gen == activeGeneration) {
+                        lastSent = next
                     }
                 }
             }
         }
     }
 
-    suspend fun pauseAndReset() {
-        mutex.withLock {
+    suspend fun pauseAndClear(reason: String, disconnectAfterClear: Boolean): RpcAck? {
+        val jobToCancel = mutex.withLock {
             paused = true
             activeGeneration += 1L
             pendingSlot = null
             lastSent = null
-            flushJob?.cancel()
-            flushJob = null
             rateLimiter.reset()
+            flushJob.also { flushJob = null }
         }
+        jobToCancel?.cancel()
+        return transport.clearActivity(reason, disconnectAfterClear)
     }
 }

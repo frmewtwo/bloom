@@ -1,9 +1,5 @@
-# Discord Social SDK
--keep class com.discord.** { *; }
--keep class org.webrtc.** { *; }
-
-# Bloom JNI bridge
--keep class com.frmewtwo.bloom.discord.DiscordBridge { *; }
+# Discord AIDL Binder interfaces
+-keep class com.discord.socialsdk.rpc.** { *; }
 
 # Kotlinx Serialization
 -keepattributes *Annotation*, InnerClasses

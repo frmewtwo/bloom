@@ -1,19 +1,23 @@
 package com.frmewtwo.bloom
 
+import com.frmewtwo.bloom.artwork.MusicArtworkResolver
+import com.frmewtwo.bloom.artwork.YouTubeThumbnailGuard
 import com.frmewtwo.bloom.data.api.BloomApiClient
 import com.frmewtwo.bloom.data.db.CustomPresetEntity
-import com.frmewtwo.bloom.discord.ConnectionMode
-import com.frmewtwo.bloom.discord.ConnectionStateMapper
+import com.frmewtwo.bloom.data.prefs.RpcMode
+import com.frmewtwo.bloom.discord.ActivityVerb
+import com.frmewtwo.bloom.discord.DiscordIpcProtocol
 import com.frmewtwo.bloom.discord.PresenceButton
+import com.frmewtwo.bloom.discord.PresencePayload
 import com.frmewtwo.bloom.discord.PresenceRateLimiter
 import com.frmewtwo.bloom.discord.PresenceValidator
+import com.frmewtwo.bloom.discord.StatusDisplayMode
 import com.frmewtwo.bloom.discord.TemplateExpander
 import com.frmewtwo.bloom.engine.AppDebounceMachine
 import com.frmewtwo.bloom.engine.AppDetector
 import com.frmewtwo.bloom.engine.DetectorMode
 import com.frmewtwo.bloom.engine.MediaArbitrator
 import com.frmewtwo.bloom.engine.MediaPlaybackStates
-import com.frmewtwo.bloom.data.prefs.RpcMode
 import com.frmewtwo.bloom.engine.MediaSessionCandidate
 import com.frmewtwo.bloom.engine.RpcCoordinator
 import com.frmewtwo.bloom.engine.UsageEventRecord
@@ -22,6 +26,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -30,6 +37,114 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BloomCoreTests {
+
+    @Test
+    fun discordIpc_serializesSetActivityAndClearNullAndOmitsInvalidAssets() {
+        val payload = PresencePayload(
+            name = "Spotify",
+            verb = ActivityVerb.LISTENING,
+            statusDisplayMode = StatusDisplayMode.DETAILS,
+            details = "Nightfall",
+            state = "Nova",
+            largeImageUrl = "unregistered_key",
+            largeText = "Should not emit assets",
+            startEpochSec = 1_700_000_000L,
+            endEpochSec = 1_700_000_180L,
+            button1 = PresenceButton("Open", "https://example.com"),
+        )
+        val raw = DiscordIpcProtocol.buildSetActivityFrame(pid = 1234, payload = payload, nonce = "n-1")
+        val obj = Json.parseToJsonElement(raw).jsonObject
+        assertEquals("SET_ACTIVITY", obj["cmd"]?.jsonPrimitive?.content)
+        assertEquals("n-1", obj["nonce"]?.jsonPrimitive?.content)
+
+        val act = obj["args"]!!.jsonObject["activity"]!!.jsonObject
+        assertEquals("Spotify", act["name"]?.jsonPrimitive?.content)
+        assertEquals("2", act["type"]?.jsonPrimitive?.content)
+        assertNull("Unregistered image key must omit assets block", act["assets"])
+        assertNotNull(act["timestamps"])
+        assertNotNull(act["buttons"])
+
+        val clearRaw = DiscordIpcProtocol.buildClearActivityFrame(pid = 1234, nonce = "n-clear")
+        val clearObj = Json.parseToJsonElement(clearRaw).jsonObject
+        assertEquals("SET_ACTIVITY", clearObj["cmd"]?.jsonPrimitive?.content)
+        assertEquals("n-clear", clearObj["nonce"]?.jsonPrimitive?.content)
+        assertEquals(JsonNull, clearObj["args"]!!.jsonObject["activity"])
+    }
+
+    @Test
+    fun discordIpc_parsesOkAndErrorAckFramesByNonce() {
+        val okAck = DiscordIpcProtocol.parseAckFrame(
+            """{"cmd":"SET_ACTIVITY","data":{"name":"Bloom"},"evt":null,"nonce":"abc-123"}""",
+        )
+        assertNotNull(okAck)
+        assertTrue(okAck!!.ok)
+        assertEquals("abc-123", okAck.nonce)
+        assertEquals("SET_ACTIVITY", okAck.cmd)
+
+        val errAck = DiscordIpcProtocol.parseAckFrame(
+            """{"cmd":"SET_ACTIVITY","evt":"ERROR","data":{"code":4000,"message":"Invalid payload"},"nonce":"xyz-999"}""",
+        )
+        assertNotNull(errAck)
+        assertFalse(errAck!!.ok)
+        assertEquals("xyz-999", errAck.nonce)
+        assertEquals("Invalid payload", errAck.errorMessage)
+    }
+
+    @Test
+    fun musicArtwork_normalizesAndParsesItunesAndDeezer() {
+        assertEquals("nightfall", MusicArtworkResolver.normalizePart("Nightfall (Official Video) [Lyrics]"))
+        assertEquals("nova", MusicArtworkResolver.normalizePart("Nova - Topic"))
+        assertEquals("t:cafe|nova", MusicArtworkResolver.cacheKey("Café (feat. X)", "NovaVEVO"))
+
+        val itunesJson = """
+            {
+              "results": [
+                {
+                  "trackName": "Nightfall",
+                  "artistName": "Nova",
+                  "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/aa/bb/source/100x100bb.jpg"
+                }
+              ]
+            }
+        """.trimIndent()
+        val itunesUrl = MusicArtworkResolver.parseItunesArtworkUrl(itunesJson, "Nightfall", "Nova")
+        assertNotNull(itunesUrl)
+        assertTrue(itunesUrl!!.contains("600x600bb.jpg"))
+        assertTrue(itunesUrl.length <= 128)
+
+        val deezerJson = """
+            {
+              "data": [
+                {
+                  "title": "Nightfall",
+                  "artist": { "name": "Nova" },
+                  "album": {
+                    "cover_big": "https://cdn-images.dzcdn.net/images/cover/abc/500x500.jpg",
+                    "cover_xl": "https://cdn-images.dzcdn.net/images/cover/abc/1000x1000.jpg"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val deezerUrl = MusicArtworkResolver.parseDeezerArtworkUrl(deezerJson, "Nightfall", "Nova")
+        assertEquals("https://cdn-images.dzcdn.net/images/cover/abc/1000x1000.jpg", deezerUrl)
+    }
+
+    @Test
+    fun youtubePackageAndStaleThumbnailGuard_workAsExpected() {
+        assertTrue(MusicArtworkResolver.isYouTubeVideoPackage("com.google.android.youtube"))
+        assertTrue(MusicArtworkResolver.isYouTubeVideoPackage("app.revanced.android.youtube"))
+        assertFalse(MusicArtworkResolver.isYouTubeVideoPackage("com.google.android.apps.youtube.music"))
+        assertTrue(MusicArtworkResolver.isMusicPackage("com.google.android.apps.youtube.music"))
+
+        val guard = YouTubeThumbnailGuard()
+        assertFalse(guard.isStaleOnTitleChange("Video 1", "hashA"))
+        guard.commit("Video 1", "hashA")
+        // Title changed while bitmap hash stayed identical -> stale!
+        assertTrue(guard.isStaleOnTitleChange("Video 2", "hashA"))
+        // Once bitmap updates to hashB -> fresh!
+        assertFalse(guard.isStaleOnTitleChange("Video 2", "hashB"))
+    }
 
     @Test
     fun debounce_appSwitchIs100ms_launcherGraceIs2000ms_noiseIgnored() {
@@ -42,53 +157,15 @@ class BloomCoreTests {
         assertTrue(m.tick(1_100L))
         assertEquals("com.spotify.music", m.committedPackage)
 
-        // SystemUI overlay must not cancel or replace committed app
         m.onCandidate("com.android.systemui", nowMs = 1_200L, ignoredPackages = ignored, launcherPackages = launchers)
         assertFalse(m.tick(5_000L))
         assertEquals("com.spotify.music", m.committedPackage)
 
-        // Launcher triggers 2000ms grace hold
         m.onCandidate("com.mi.android.globallauncher", nowMs = 6_000L, ignoredPackages = ignored, launcherPackages = launchers)
         assertFalse(m.tick(7_999L))
         assertEquals("com.spotify.music", m.committedPackage)
         assertTrue(m.tick(8_000L))
         assertNull(m.committedPackage)
-    }
-
-    @Test
-    fun directRpc_doesNotBlockOnOAuthReadyStatus() {
-        // Even with nativeStatus=0 (no OAuth Ready callback), Direct RPC reports connected when active
-        assertEquals(
-            "connected",
-            ConnectionStateMapper.resolve(
-                isBroadcasting = true,
-                connectionMode = ConnectionMode.DIRECT_RPC,
-                directRpcActive = true,
-                nativeStatus = 0,
-                lastResultErrorType = 0,
-            ),
-        )
-        // OAuth2 mode waits for Connected (2) or Ready (3)
-        assertEquals(
-            "connecting",
-            ConnectionStateMapper.resolve(
-                isBroadcasting = true,
-                connectionMode = ConnectionMode.OAUTH2,
-                directRpcActive = false,
-                nativeStatus = 1,
-                lastResultErrorType = 0,
-            ),
-        )
-        assertEquals(
-            "connected",
-            ConnectionStateMapper.resolve(
-                isBroadcasting = true,
-                connectionMode = ConnectionMode.OAUTH2,
-                directRpcActive = false,
-                nativeStatus = 3,
-                lastResultErrorType = 0,
-            ),
-        )
     }
 
     @Test
@@ -118,22 +195,8 @@ class BloomCoreTests {
         assertFalse(PresenceValidator.shouldIncludeAssets("http://insecure.example/a.png", null))
         assertTrue(
             PresenceValidator.shouldIncludeAssets(
-                "https://bloom-api.goutam978112.workers.dev/i/0123456789ab.webp",
+                "https://bloom-api.goutam978112.workers.dev/i/0123456789ab.jpg",
                 "",
-            ),
-        )
-    }
-
-    @Test
-    fun pauseState_returnsIdleWhenNotBroadcastingEvenIfDirectRpcActive() {
-        assertEquals(
-            "idle",
-            ConnectionStateMapper.resolve(
-                isBroadcasting = false,
-                connectionMode = ConnectionMode.DIRECT_RPC,
-                directRpcActive = true,
-                nativeStatus = 2,
-                lastResultErrorType = 0,
             ),
         )
     }
@@ -213,7 +276,7 @@ class BloomCoreTests {
             activityName = "Bloom",
             details = "Coding in Kotlin",
             state = "POCO X6 Pro",
-            largeImageUrl = "https://bloom-api.goutam978112.workers.dev/i/0123456789ab.webp",
+            largeImageUrl = "https://bloom-api.goutam978112.workers.dev/i/0123456789ab.jpg",
             largeText = "Bloom Logo",
             smallImageUrl = "",
             smallText = "",
@@ -291,7 +354,6 @@ class BloomCoreTests {
         val winner = arb.selectWinner(listOf(zombiePaused, buffering, playing), now)
         assertNotNull(winner)
         assertEquals("spotify:1", winner!!.key)
-
         assertNull(arb.selectWinner(listOf(zombiePaused), now))
     }
 
@@ -355,7 +417,7 @@ class BloomCoreTests {
 
     @Test
     fun urlGuard_enforcesHttpsAnd128CharLimit() {
-        val valid = "https://bloom-api.goutam978112.workers.dev/i/0123456789ab.webp"
+        val valid = "https://bloom-api.goutam978112.workers.dev/i/0123456789ab.jpg"
         assertEquals(valid, PresenceValidator.sanitizeImageUrl(valid))
         assertEquals("", PresenceValidator.sanitizeImageUrl("http://example.com/icon.png"))
 
@@ -380,11 +442,11 @@ class BloomCoreTests {
         assertTrue(icon.cached)
 
         val upload = client.parseUploadJson(
-            """{"url":"https://bloom-api.goutam978112.workers.dev/i/abcdef012345.webp","id":"abcdef012345.webp","cached":false}""",
+            """{"url":"https://bloom-api.goutam978112.workers.dev/i/abcdef012345.jpg","id":"abcdef012345.jpg","cached":false}""",
         )
         assertNotNull(upload)
-        assertEquals("https://bloom-api.goutam978112.workers.dev/i/abcdef012345.webp", upload!!.url)
-        assertEquals("abcdef012345.webp", upload.id)
+        assertEquals("https://bloom-api.goutam978112.workers.dev/i/abcdef012345.jpg", upload!!.url)
+        assertEquals("abcdef012345.jpg", upload.id)
         assertFalse(upload.cached)
     }
 }

@@ -9,32 +9,20 @@ plugins {
 android {
     namespace = "com.frmewtwo.bloom"
     compileSdk = 36
-    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.frmewtwo.bloom"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "2.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
 
-        externalNativeBuild {
-            cmake {
-                cppFlags += listOf("-std=c++17", "-O2", "-Wall", "-Wextra")
-                arguments += listOf(
-                    "-DANDROID_STL=c++_shared",
-                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-                )
-            }
-        }
-
         buildConfigField("long", "DISCORD_APP_ID", "1588226588334620813L")
         buildConfigField("String", "DISCORD_APP_ID_STR", "\"1588226588334620813\"")
-        buildConfigField("String", "DISCORD_REDIRECT_URI", "\"discord-1588226588334620813:/authorize/callback\"")
         buildConfigField("String", "DEFAULT_BLOOM_API_URL", "\"https://bloom-api.goutam978112.workers.dev\"")
     }
 
@@ -70,14 +58,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-        prefab = true
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
+        aidl = true
     }
 
     packaging {
@@ -95,11 +76,8 @@ android {
 }
 
 dependencies {
-    implementation(files("libs/discord_partner_sdk.aar"))
-
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
-    implementation(libs.androidx.browser)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

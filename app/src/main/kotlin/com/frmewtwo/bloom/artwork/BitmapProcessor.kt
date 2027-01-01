@@ -4,7 +4,6 @@ import android.content.ContentResolver
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.Path
@@ -17,23 +16,25 @@ import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 
 /**
- * Pure Android bitmap rasterization and WebP compression utilities for 256x256 artwork.
+ * Safe software bitmap rasterization and compression:
+ *  - 256x256 JPEG q84 for YouTube thumbnails & local media bitmaps
+ *  - 256x256 PNG squircle for sideloaded/missing app icons
  */
 object BitmapProcessor {
     const val TARGET_SIZE = 256
-    private const val WEBP_QUALITY = 78
-    private const val INK_BACKDROP = 0xFF251D32.toInt()
+    const val JPEG_QUALITY = 84
+    private const val INK_BACKDROP = 0xFF1C1C27.toInt()
 
     fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    fun encodeAppIconWebp(pm: PackageManager, packageName: String): ByteArray? {
+    fun encodeAppIconPng(pm: PackageManager, packageName: String): ByteArray? {
         return runCatching {
             val drawable = pm.getApplicationIcon(packageName)
             val bitmap = rasterizeIconSquircle(drawable, TARGET_SIZE)
-            encodeWebp(bitmap).also { bitmap.recycle() }
+            encodePng(bitmap).also { bitmap.recycle() }
         }.getOrNull()
     }
 
@@ -61,7 +62,7 @@ object BitmapProcessor {
         return out
     }
 
-    fun encodeMediaBitmapWebp(source: Bitmap): ByteArray? {
+    fun encodeMediaBitmapJpeg(source: Bitmap, quality: Int = JPEG_QUALITY): ByteArray? {
         return runCatching {
             val soft = if (source.config == Bitmap.Config.HARDWARE) {
                 source.copy(Bitmap.Config.ARGB_8888, false)
@@ -73,14 +74,14 @@ object BitmapProcessor {
             } else {
                 soft
             }
-            val bytes = encodeWebp(scaled)
+            val bytes = encodeJpeg(scaled, quality)
             if (scaled !== soft && scaled !== source) scaled.recycle()
             if (soft !== source) soft.recycle()
             bytes
         }.getOrNull()
     }
 
-    fun decodeUriToWebp(resolver: ContentResolver, uri: Uri): ByteArray? {
+    fun decodeUriToJpeg(resolver: ContentResolver, uri: Uri, quality: Int = JPEG_QUALITY): ByteArray? {
         return runCatching {
             val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val src = ImageDecoder.createSource(resolver, uri)
@@ -92,19 +93,19 @@ object BitmapProcessor {
                 @Suppress("DEPRECATION")
                 android.provider.MediaStore.Images.Media.getBitmap(resolver, uri)
             }
-            encodeMediaBitmapWebp(bitmap).also { bitmap.recycle() }
+            encodeMediaBitmapJpeg(bitmap, quality).also { bitmap.recycle() }
         }.getOrNull()
     }
 
-    fun encodeWebp(bitmap: Bitmap): ByteArray {
+    fun encodeJpeg(bitmap: Bitmap, quality: Int = JPEG_QUALITY): ByteArray {
         val stream = ByteArrayOutputStream(16_384)
-        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Bitmap.CompressFormat.WEBP_LOSSY
-        } else {
-            @Suppress("DEPRECATION")
-            Bitmap.CompressFormat.WEBP
-        }
-        bitmap.compress(format, WEBP_QUALITY, stream)
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)
+        return stream.toByteArray()
+    }
+
+    fun encodePng(bitmap: Bitmap): ByteArray {
+        val stream = ByteArrayOutputStream(32_768)
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
         return stream.toByteArray()
     }
 }

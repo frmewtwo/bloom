@@ -70,17 +70,16 @@ import com.frmewtwo.bloom.data.api.BloomApiClient
 import com.frmewtwo.bloom.data.api.IconFetchResult
 import com.frmewtwo.bloom.data.prefs.BloomSettings
 import com.frmewtwo.bloom.data.prefs.ThemeMode
-import com.frmewtwo.bloom.discord.ConnectionMode
-import com.frmewtwo.bloom.discord.DiscordBridge
+import com.frmewtwo.bloom.discord.ActivityVerb
+import com.frmewtwo.bloom.discord.DiscordIpcTransport
+import com.frmewtwo.bloom.discord.PresencePayload
 import com.frmewtwo.bloom.discord.StatusDisplayMode
 import com.frmewtwo.bloom.engine.AppDetector
 import com.frmewtwo.bloom.engine.LiveDiagnostics
 import com.frmewtwo.bloom.ui.components.BloomHeader
 import com.frmewtwo.bloom.ui.components.BloomSectionCard
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -90,9 +89,8 @@ fun SettingsScreen(
     nlsConnected: Boolean,
     diagnostics: LiveDiagnostics,
     apiClient: BloomApiClient,
-    onSetConnectionMode: (ConnectionMode) -> Unit,
+    discordTransport: DiscordIpcTransport,
     onSetDiscordAppId: (Long) -> Unit,
-    onClearOAuthTokens: () -> Unit,
     onSetUsagePollMs: (Long) -> Unit,
     onSetLauncherGraceMs: (Long) -> Unit,
     onSetDefaultStatusDisplay: (StatusDisplayMode) -> Unit,
@@ -103,7 +101,7 @@ fun SettingsScreen(
     onSetPausedMediaTimeoutSec: (Int) -> Unit,
     onSetPauseOnScreenOff: (Boolean) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
-    onSetUploadLocalBitmaps: (Boolean) -> Unit,
+    onSetUploadYouTubeCoverArt: (Boolean) -> Unit,
     onSaveApiConfig: (url: String, key: String) -> Unit,
     onClearArtworkCache: suspend () -> Unit,
     modifier: Modifier = Modifier,
@@ -141,19 +139,18 @@ fun SettingsScreen(
 
     val diagnosticsText = remember(diagnostics, usageGranted, a11yConnected, nlsConnected) {
         buildString {
-            appendLine("sdkMode: ${diagnostics.sdkMode}")
-            appendLine("connectionStatus: ${diagnostics.connectionStatus}")
-            appendLine("authState: ${diagnostics.authState}")
-            appendLine("lastClientResult: ${diagnostics.lastClientResult}")
+            appendLine("transport: ${diagnostics.transport}")
+            appendLine("discordPkg: ${diagnostics.connectedPackage}")
+            appendLine("lastAction: ${diagnostics.lastRpcAction}")
+            appendLine("lastAck: ${diagnostics.lastAckJson}")
             appendLine("detector: ${diagnostics.activeDetectorSource}")
             appendLine("mediaSessions: ${diagnostics.activeMediaSessionCount}")
             appendLine("perms: usage=$usageGranted nls=$nlsConnected a11y=$a11yConnected")
             appendLine("bloom-api: ${diagnostics.lastApiStatus}")
-            appendLine("teardown: ${diagnostics.lastTeardownEvent}")
             appendLine("lg (${diagnostics.lastLargeImage.length}): ${diagnostics.lastLargeImage.ifEmpty { "-" }}")
             appendLine("sm (${diagnostics.lastSmallImage.length}): ${diagnostics.lastSmallImage.ifEmpty { "-" }}")
-            if (diagnostics.lastNativeError.isNotBlank()) {
-                append("error: ${diagnostics.lastNativeError}")
+            if (diagnostics.lastError.isNotBlank()) {
+                append("error: ${diagnostics.lastError}")
             }
         }.trimEnd()
     }
@@ -164,10 +161,10 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            BloomHeader(connectionState = connectionState, subtitle = "Connection, detection & appearance")
+            BloomHeader(connectionState = connectionState, subtitle = "AIDL RPC, artwork & appearance")
         }
 
-        // 1. Appearance (Dynamic Material You / Dark Graphite / AMOLED / Light)
+        // 1. Appearance
         item {
             BloomSectionCard {
                 Text("Appearance", style = MaterialTheme.typography.titleMedium)
@@ -184,68 +181,20 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Discord Connection
+        // 2. Discord Connection (Pure Kotlin AIDL)
         item {
             BloomSectionCard {
-                Text("Discord Connection", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ConnectionMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = settings.connectionMode == mode,
-                            onClick = { onSetConnectionMode(mode) },
-                            label = { Text(mode.label) },
-                            shape = CircleShape,
-                        )
-                    }
-                }
-
-                if (settings.connectionMode == ConnectionMode.DIRECT_RPC) {
-                    Text(
-                        text = "Direct RPC needs no login — sends directly through Discord Social SDK.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    val signedIn = settings.oauthAccessToken.isNotBlank() || diagnostics.authState == "signed_in"
-                    Text(
-                        text = "OAuth2 status: ${if (signedIn) "Signed in" else diagnostics.authState}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (signedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                if (!DiscordBridge.isLibraryLoaded) {
-                                    Toast.makeText(context, "Native SDK not loaded", Toast.LENGTH_SHORT).show()
-                                    return@Button
-                                }
-                                scope.launch(Dispatchers.IO) {
-                                    DiscordBridge.nativeStartOAuth(settings.discordAppId)
-                                }
-                                Toast.makeText(context, "Opening Discord OAuth2…", Toast.LENGTH_SHORT).show()
-                            },
-                            shape = CircleShape,
-                        ) {
-                            Text(if (signedIn) "Re-authorize" else "Sign in")
-                        }
-                        if (signedIn) {
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch(Dispatchers.IO) {
-                                        if (DiscordBridge.isLibraryLoaded) {
-                                            DiscordBridge.nativeSignOut(settings.discordAppId, settings.oauthAccessToken)
-                                        }
-                                        onClearOAuthTokens()
-                                    }
-                                },
-                                shape = CircleShape,
-                            ) {
-                                Text("Sign out")
-                            }
-                        }
-                    }
-                }
-
+                Text("Discord Connection (AIDL)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Direct Pure Kotlin binder to IDiscordRpcService (Discord / Canary / PTB). Zero user tokens, real JSON ACK on set & clear.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Connected: ${diagnostics.connectedPackage}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (diagnostics.connectedPackage != "-") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 OutlinedTextField(
                     value = appIdText,
                     onValueChange = { appIdText = it.filter(Char::isDigit) },
@@ -265,27 +214,30 @@ fun SettingsScreen(
                     ) { Text("Save ID") }
                     Button(
                         onClick = {
-                            testPresenceStatus = "Sending test activity…"
+                            testPresenceStatus = "Sending SET_ACTIVITY…"
                             scope.launch {
                                 val iconUrl = when (val r = apiClient.fetchAppIcon(settings.bloomApiUrl, "com.discord")) {
                                     is IconFetchResult.Found -> r.url
                                     else -> ""
                                 }
-                                val resultText = withContext(Dispatchers.IO) {
-                                    if (!DiscordBridge.isLibraryLoaded) {
-                                        "Error: native library not loaded"
-                                    } else {
-                                        DiscordBridge.nativeForceTestPresence(
-                                            appId = settings.discordAppId,
-                                            name = "Bloom",
-                                            details = "Testing Rich Presence",
-                                            state = "Direct RPC OK",
-                                            largeImage = iconUrl,
-                                        )
-                                        DiscordBridge.nativeGetLastResultText()
-                                    }
+                                val ack = discordTransport.sendActivity(
+                                    appId = settings.discordAppId,
+                                    payload = PresencePayload(
+                                        name = "Bloom",
+                                        verb = ActivityVerb.PLAYING,
+                                        statusDisplayMode = StatusDisplayMode.DETAILS,
+                                        details = "Testing AIDL RPC",
+                                        state = "Pure Kotlin OK",
+                                        largeImageUrl = iconUrl,
+                                        largeText = "Bloom",
+                                        startEpochSec = System.currentTimeMillis() / 1000L,
+                                    ),
+                                )
+                                testPresenceStatus = if (ack != null) {
+                                    "${if (ack.ok) "ACK OK" else "ACK ERROR"}: ${ack.rawJson.take(260)}"
+                                } else {
+                                    "Failed: ${discordTransport.lastError.ifEmpty { "no ACK" }}"
                                 }
-                                testPresenceStatus = resultText
                             }
                         },
                         shape = CircleShape,
@@ -294,6 +246,20 @@ fun SettingsScreen(
                         Spacer(Modifier.size(6.dp))
                         Text("Send Test")
                     }
+                    OutlinedButton(
+                        onClick = {
+                            testPresenceStatus = "Sending CLEAR (activity: null)…"
+                            scope.launch {
+                                val ack = discordTransport.clearActivity("manual_test_clear", disconnectAfterClear = false)
+                                testPresenceStatus = if (ack != null) {
+                                    "CLEAR ${if (ack.ok) "ACK OK" else "ERROR"}: ${ack.rawJson.take(260)}"
+                                } else {
+                                    "Clear: ${discordTransport.lastError.ifEmpty { "not connected" }}"
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                    ) { Text("Test Clear") }
                 }
                 testPresenceStatus?.let { MonospaceInfoBox(it) }
             }
@@ -328,7 +294,6 @@ fun SettingsScreen(
                     )
                 }
 
-                // Optional Accessibility Boost
                 BloomSectionCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))
@@ -387,7 +352,6 @@ fun SettingsScreen(
                     }
                 }
 
-                // Detection Tuning
                 BloomSectionCard {
                     Text("Usage polling: ${usagePollSlider.toInt()} ms", style = MaterialTheme.typography.bodyLarge)
                     Slider(
@@ -407,7 +371,6 @@ fun SettingsScreen(
                     )
                 }
 
-                // HyperOS 3 Checklist
                 BloomSectionCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))
@@ -472,11 +435,16 @@ fun SettingsScreen(
             BloomSectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text("bloom-api & Artwork", style = MaterialTheme.typography.titleMedium)
+                    Text("Artwork & bloom-api", style = MaterialTheme.typography.titleMedium)
                 }
                 OutlinedTextField(value = apiUrl, onValueChange = { apiUrl = it }, label = { Text("Base URL") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("X-Bloom-Key (optional)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                ToggleRow("Upload local bitmaps", "256px WebP upload for YouTube/local cover art", settings.uploadLocalBitmaps, onSetUploadLocalBitmaps)
+                ToggleRow(
+                    title = "Upload YouTube / local cover art",
+                    subtitle = "Music uses iTunes/Deezer first. Video thumbnails upload as 256×256 JPEG (24h TTL).",
+                    checked = settings.uploadYouTubeCoverArt,
+                    onCheckedChange = onSetUploadYouTubeCoverArt,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
@@ -522,7 +490,7 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.BugReport, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                         Column {
                             Text("About & Diagnostics", style = MaterialTheme.typography.bodyLarge)
-                            Text("Bloom v${BuildConfig.VERSION_NAME} • arm64-v8a", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Bloom v${BuildConfig.VERSION_NAME} • Pure Kotlin AIDL", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Icon(if (showDiagnostics) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

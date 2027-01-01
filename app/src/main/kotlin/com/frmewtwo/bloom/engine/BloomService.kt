@@ -28,15 +28,15 @@ import androidx.core.app.ServiceCompat
 import com.frmewtwo.bloom.BloomApp
 import com.frmewtwo.bloom.MainActivity
 import com.frmewtwo.bloom.R
+import com.frmewtwo.bloom.artwork.BitmapProcessor
+import com.frmewtwo.bloom.artwork.MusicArtworkResolver
+import com.frmewtwo.bloom.artwork.YouTubeThumbnailGuard
 import com.frmewtwo.bloom.brand.BloomPresence
 import com.frmewtwo.bloom.data.db.RecentActivityEntity
 import com.frmewtwo.bloom.data.prefs.BloomSettings
 import com.frmewtwo.bloom.data.prefs.RpcMode
 import com.frmewtwo.bloom.data.prefs.TimestampMode
 import com.frmewtwo.bloom.discord.ActivityVerb
-import com.frmewtwo.bloom.discord.ConnectionMode
-import com.frmewtwo.bloom.discord.ConnectionStateMapper
-import com.frmewtwo.bloom.discord.DiscordBridge
 import com.frmewtwo.bloom.discord.PresenceButton
 import com.frmewtwo.bloom.discord.PresenceDispatcher
 import com.frmewtwo.bloom.discord.PresencePayload
@@ -55,11 +55,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Host ForegroundService (`FOREGROUND_SERVICE_SPECIAL_USE`) keeping ONE persistent
- * Discord Social SDK client alive with a continuous 35ms RunCallbacks() pump.
- *
- * Pause / Stop / mode switches NEVER call Disconnect() or g_client.reset() — they bump
- * generation and call ClearRichPresence() while keeping the IPC callback pump running.
+ * Host ForegroundService (`FOREGROUND_SERVICE_SPECIAL_USE`) using Pure Kotlin
+ * `IDiscordRpcService` AIDL transport with real JSON nonce ACKs on SET_ACTIVITY and clear.
  */
 class BloomService : Service() {
 
@@ -75,15 +72,13 @@ class BloomService : Service() {
     private var latestSettings = BloomSettings()
     private var lastNotificationTitle = ""
     private var lastNotificationText = ""
-    private var lastAuthSeqSeen = -1
-    private var initializedMode: ConnectionMode? = null
-    private var initializedAppId: Long = 0L
 
     private var mediaSessionManager: MediaSessionManager? = null
     private val activeMediaLock = Any()
     private val registeredControllers = LinkedHashMap<String, MediaController>()
     private val registeredCallbacks = LinkedHashMap<String, MediaController.Callback>()
     private var activeMediaSnapshot: List<ActiveMediaEvent> = emptyList()
+    private val ytThumbnailGuard = YouTubeThumbnailGuard()
 
     private val staticIgnoredPackages = setOf(
         "com.android.systemui",
@@ -105,7 +100,7 @@ class BloomService : Service() {
                     screenInteractive = false
                     if (latestSettings.pauseOnScreenOff && RpcCoordinator.state.value.mode == RpcMode.APPS) {
                         serviceScope.launch {
-                            clearPresenceKeepingClientAlive("screen_off")
+                            dispatcher.pauseAndClear("screen_off", disconnectAfterClear = false)
                         }
                     }
                 }
@@ -125,7 +120,7 @@ class BloomService : Service() {
         super.onCreate()
         app = application as BloomApp
         notificationManager = getSystemService(NotificationManager::class.java)
-        dispatcher = PresenceDispatcher(serviceScope)
+        dispatcher = PresenceDispatcher(serviceScope, app.discordTransport)
         ensureNotificationChannel()
         screenInteractive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
         refreshDynamicFilters()
@@ -141,21 +136,14 @@ class BloomService : Service() {
 
         settingsJob = serviceScope.launch {
             latestSettings = app.preferences.settings.first()
-            initPersistentClientIfNeeded(latestSettings)
-            dispatcher.startCallbackPump()
             app.preferences.settings.collect { settings ->
-                val clientChanged = settings.connectionMode != initializedMode ||
-                    settings.discordAppId != initializedAppId
                 latestSettings = settings
-                if (clientChanged) {
-                    initPersistentClientIfNeeded(settings)
-                }
             }
         }
 
         statusJob = serviceScope.launch {
             while (isActive) {
-                syncDiagnosticsAndAuth()
+                syncDiagnostics()
                 delay(500L)
             }
         }
@@ -170,8 +158,6 @@ class BloomService : Service() {
         val action = intent?.action ?: return START_STICKY
         serviceScope.launch {
             latestSettings = app.preferences.settings.first()
-            initPersistentClientIfNeeded(latestSettings)
-            dispatcher.startCallbackPump()
 
             when (action) {
                 ACTION_SET_MODE -> {
@@ -205,15 +191,15 @@ class BloomService : Service() {
             target = target,
             scope = serviceScope,
             onClearPresence = { reason ->
-                clearPresenceKeepingClientAlive(reason)
-                updateNotificationInPlace("Bloom", "Paused")
+                unregisterMediaSessions()
+                ytThumbnailGuard.reset()
+                dispatcher.pauseAndClear(reason, disconnectAfterClear = (target == RpcMode.NONE))
+                updateNotificationInPlace("Bloom", if (target == RpcMode.NONE) "Idle" else "Switching…")
             },
             onBeginGeneration = {
-                val gen = withContext(Dispatchers.IO) {
-                    if (DiscordBridge.isLibraryLoaded) DiscordBridge.nativeBeginGeneration() else 1L
-                }
-                dispatcher.beginGeneration(gen)
-                gen
+                val nextGen = RpcCoordinator.state.value.generation + 1L
+                dispatcher.beginGeneration(nextGen, latestSettings.discordAppId)
+                nextGen
             },
             onStartSource = { mode, gen ->
                 when (mode) {
@@ -226,42 +212,8 @@ class BloomService : Service() {
         )
     }
 
-    private suspend fun clearPresenceKeepingClientAlive(reason: String) {
-        dispatcher.pauseAndReset()
-        unregisterMediaSessions()
-        if (DiscordBridge.isLibraryLoaded) {
-            withContext(Dispatchers.IO) {
-                DiscordBridge.nativePauseAndClear(reason)
-            }
-        }
-    }
-
-    private suspend fun initPersistentClientIfNeeded(settings: BloomSettings) {
-        if (!DiscordBridge.isLibraryLoaded) return
-        val needsInit = initializedMode != settings.connectionMode || initializedAppId != settings.discordAppId
-        if (!needsInit) return
-
-        initializedMode = settings.connectionMode
-        initializedAppId = settings.discordAppId
-
-        withContext(Dispatchers.IO) {
-            when (settings.connectionMode) {
-                ConnectionMode.DIRECT_RPC -> {
-                    DiscordBridge.nativeInitDirectRpc(settings.discordAppId)
-                }
-                ConnectionMode.OAUTH2 -> {
-                    if (settings.oauthAccessToken.isNotBlank()) {
-                        DiscordBridge.nativeInitOAuthWithToken(settings.discordAppId, settings.oauthAccessToken)
-                    } else if (settings.oauthRefreshToken.isNotBlank()) {
-                        DiscordBridge.nativeRefreshToken(settings.discordAppId, settings.oauthRefreshToken)
-                    }
-                }
-            }
-        }
-    }
-
     // -------------------------------------------------------------------------
-    // Independent Source 1: MEDIA ONLY (never overwritten by UsageStats!)
+    // Independent Source 1: MEDIA ONLY (iTunes -> Deezer -> bloom-api JPEG q84)
     // -------------------------------------------------------------------------
     private fun startMediaSource(generation: Long): Job = serviceScope.launch {
         val arbitrator = MediaArbitrator()
@@ -272,19 +224,10 @@ class BloomService : Service() {
         requeryAllMediaSources()
 
         val refreshCollector = launch {
-            EngineBus.mediaRefreshSeq.collect {
-                requeryAllMediaSources()
-            }
+            EngineBus.mediaRefreshSeq.collect { requeryAllMediaSources() }
         }
         val nlsTokenCollector = launch {
-            EngineBus.notificationSessionTokens.collect {
-                requeryAllMediaSources()
-            }
-        }
-        val nlsFallbackCollector = launch {
-            EngineBus.notificationMedia.collect {
-                // Trigger immediate evaluation
-            }
+            EngineBus.notificationSessionTokens.collect { requeryAllMediaSources() }
         }
 
         try {
@@ -331,7 +274,7 @@ class BloomService : Service() {
                             it.copy(
                                 title = "Waiting for media",
                                 subtitle = if (EngineBus.nlsConnected.value) {
-                                    "Play YouTube, Spotify, or any player"
+                                    "Play LastWave, Spotify, YouTube, or any player"
                                 } else {
                                     "Enable Notification Access for media"
                                 },
@@ -350,7 +293,6 @@ class BloomService : Service() {
         } finally {
             refreshCollector.cancel()
             nlsTokenCollector.cancel()
-            nlsFallbackCollector.cancel()
             unregisterMediaSessions()
         }
     }
@@ -369,7 +311,6 @@ class BloomService : Service() {
     private fun requeryAllMediaSources() {
         val merged = LinkedHashMap<String, MediaController>()
 
-        // 1. Standard MediaSessionManager.getActiveSessions(nls)
         runCatching {
             val mgr = mediaSessionManager ?: getSystemService(MediaSessionManager::class.java)?.also {
                 mediaSessionManager = it
@@ -380,8 +321,6 @@ class BloomService : Service() {
             }
         }
 
-        // 2. Direct MediaController(context, token) from EXTRA_MEDIA_SESSION on active notifications
-        //    (Recovers YouTube / ReVanced / browsers even when getActiveSessions() omits them!)
         for ((_, token) in EngineBus.notificationSessionTokens.value) {
             runCatching {
                 val ctrl = MediaController(this, token)
@@ -450,12 +389,13 @@ class BloomService : Service() {
                 val album = meta.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
                 val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
 
-                val directUri = meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
-                    ?: meta.getString(MediaMetadata.METADATA_KEY_ART_URI)
+                val directUri = meta.getString(MediaMetadata.METADATA_KEY_ART_URI)
                     ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
-                val bitmap: Bitmap? = meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-                    ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                    ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+                // Required priority: ART -> ALBUM_ART -> DISPLAY_ICON
+                val bitmap: Bitmap? = meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
                     ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                    ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
 
                 val candidate = MediaSessionCandidate(
                     key = "${ctrl.packageName}:${ctrl.sessionToken.hashCode()}",
@@ -500,7 +440,7 @@ class BloomService : Service() {
     }
 
     // -------------------------------------------------------------------------
-    // Independent Source 2: APPS ONLY (never overwritten by Media!)
+    // Independent Source 2: APPS ONLY
     // -------------------------------------------------------------------------
     private fun startAppSource(generation: Long): Job = serviceScope.launch {
         val debounce = AppDebounceMachine(
@@ -745,9 +685,13 @@ class BloomService : Service() {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(c.packageName, 0)).toString()
         }.getOrDefault(c.packageName.substringAfterLast('.'))
 
+        val isYouTubeVideo = MusicArtworkResolver.isYouTubeVideoPackage(c.packageName)
         val verb = override?.verbOverride?.takeIf { !it.equals("Auto", ignoreCase = true) }
             ?.let { ActivityVerb.fromLabel(it) }
-            ?: Categorizer.categorizeMedia(c.packageName, hasVideoDurationHint = c.durationMs > 8 * 60 * 1000L)
+            ?: if (isYouTubeVideo) ActivityVerb.WATCHING else Categorizer.categorizeMedia(
+                c.packageName,
+                hasVideoDurationHint = c.durationMs > 8 * 60 * 1000L,
+            )
         val statusDisplay = override?.statusDisplayOverride?.let { StatusDisplayMode.fromSdkValue(it) }
             ?: settings.defaultStatusDisplayMode
 
@@ -772,82 +716,102 @@ class BloomService : Service() {
             } else ""
         }
 
-        val largeUrl = customLarge.ifEmpty {
-            app.artworkPipeline.resolveMediaArtwork(
-                directUrl = c.artworkUri,
-                bitmap = event.artworkBitmap,
-                uri = event.artworkUri,
-                apiBaseUrl = settings.bloomApiUrl,
-                apiKey = settings.bloomApiKey,
-                allowBitmapUpload = settings.uploadLocalBitmaps,
-                onLateReady = { lateUrl ->
-                    serviceScope.launch {
-                        dispatchIfActive(
-                            generation,
-                            RpcMode.MEDIA,
-                            PresencePayload(
-                                name = name, verb = verb, statusDisplayMode = statusDisplay,
-                                details = details, state = state,
-                                largeImageUrl = lateUrl, largeText = c.album.ifBlank { c.title },
-                                smallImageUrl = if (lateUrl != appIconSmall) appIconSmall else "",
-                                smallText = appLabel, startEpochSec = startSec, endEpochSec = endSec,
-                                sourcePackage = c.packageName, sourceLabel = appLabel,
-                            ),
-                        )
-                    }
-                },
-            ) ?: appIconSmall
+        val resolvedLarge = customLarge.ifEmpty {
+            if (isYouTubeVideo) {
+                resolveYouTubeArtwork(settings, event, c.packageName)
+            } else {
+                app.artworkPipeline.resolveMusicArtwork(
+                    title = c.title,
+                    artist = c.artist,
+                    directUrl = c.artworkUri,
+                    bitmap = event.artworkBitmap,
+                    uri = event.artworkUri,
+                    apiBaseUrl = settings.bloomApiUrl,
+                    apiKey = settings.bloomApiKey,
+                    allowBitmapUpload = settings.uploadYouTubeCoverArt,
+                    onLateReady = { lateUrl ->
+                        serviceScope.launch {
+                            dispatchIfActive(
+                                generation,
+                                RpcMode.MEDIA,
+                                PresencePayload(
+                                    name = name, verb = verb, statusDisplayMode = statusDisplay,
+                                    details = details, state = state,
+                                    largeImageUrl = lateUrl, largeText = c.album.ifBlank { c.title },
+                                    smallImageUrl = if (lateUrl != appIconSmall) appIconSmall else "",
+                                    smallText = appLabel, startEpochSec = startSec, endEpochSec = endSec,
+                                    sourcePackage = c.packageName, sourceLabel = appLabel,
+                                ),
+                            )
+                        }
+                    },
+                ) ?: appIconSmall
+            }
         }
 
         return PresencePayload(
             name = name, verb = verb, statusDisplayMode = statusDisplay,
             details = details, state = state,
-            largeImageUrl = largeUrl, largeText = c.album.ifBlank { c.title },
-            smallImageUrl = if (largeUrl != appIconSmall) appIconSmall else "",
+            largeImageUrl = resolvedLarge, largeText = c.album.ifBlank { c.title },
+            smallImageUrl = if (resolvedLarge != appIconSmall) appIconSmall else "",
             smallText = appLabel, startEpochSec = startSec, endEpochSec = endSec,
             sourcePackage = c.packageName, sourceLabel = appLabel,
         )
     }
 
-    private suspend fun syncDiagnosticsAndAuth() {
-        val loaded = DiscordBridge.isLibraryLoaded
-        val nativeStatus = if (loaded) DiscordBridge.nativeGetStatus() else 0
-        val directActive = loaded && DiscordBridge.nativeIsDirectRpcActive()
-        val lastResultType = if (loaded) DiscordBridge.nativeGetLastResultType() else -1
-        val lastResultText = if (loaded) DiscordBridge.nativeGetLastResultText() else "native_not_loaded"
-        val lastErr = if (loaded) DiscordBridge.nativeGetLastError() else "native_not_loaded"
-        val lastTear = if (loaded) DiscordBridge.nativeGetLastTeardown() else "none"
-        val authState = if (loaded) DiscordBridge.nativeGetAuthState() else "unavailable"
-
-        if (loaded) {
-            val authSeq = DiscordBridge.nativeGetAuthSeq()
-            if (authSeq != lastAuthSeqSeen) {
-                lastAuthSeqSeen = authSeq
-                val at = DiscordBridge.nativeGetAccessToken()
-                val rt = DiscordBridge.nativeGetRefreshToken()
-                val exp = DiscordBridge.nativeGetTokenExpiresIn()
-                if (authState == "signed_in" && at.isNotBlank()) {
-                    app.preferences.setOAuthTokens(at, rt, exp)
-                } else if (authState == "signed_out") {
-                    app.preferences.clearOAuthTokens()
+    private suspend fun resolveYouTubeArtwork(
+        settings: BloomSettings,
+        event: ActiveMediaEvent,
+        pkg: String,
+    ): String {
+        val c = event.candidate
+        if (settings.uploadYouTubeCoverArt && (event.artworkBitmap != null || event.artworkUri != null)) {
+            val encoded = withContext(Dispatchers.Default) {
+                when {
+                    event.artworkBitmap != null -> BitmapProcessor.encodeMediaBitmapJpeg(event.artworkBitmap)
+                    event.artworkUri != null -> BitmapProcessor.decodeUriToJpeg(contentResolver, event.artworkUri)
+                    else -> null
+                }
+            }
+            if (encoded != null) {
+                val hash = BitmapProcessor.sha256Hex(encoded)
+                if (ytThumbnailGuard.isStaleOnTitleChange(c.title, hash)) {
+                    // Wait 500ms for YouTube to swap the thumbnail bitmap before uploading
+                    delay(500L)
+                    requeryAllMediaSources()
+                    return app.artworkPipeline.getCachedAppIcon(pkg).orEmpty()
+                }
+                val uploaded = app.artworkPipeline.uploadVideoThumbnailJpeg(
+                    bitmap = null,
+                    uri = null,
+                    apiBaseUrl = settings.bloomApiUrl,
+                    apiKey = settings.bloomApiKey,
+                    precomputedBytes = encoded,
+                )
+                if (!uploaded.isNullOrEmpty()) {
+                    ytThumbnailGuard.commit(c.title, hash)
+                    return uploaded
                 }
             }
         }
+        // Fallback ONLY if bitmap is null or upload is OFF
+        return app.artworkPipeline.resolveAppIcon(
+            packageName = pkg,
+            apiBaseUrl = settings.bloomApiUrl,
+            apiKey = settings.bloomApiKey,
+            onLateReady = {},
+        ).orEmpty()
+    }
 
+    private fun syncDiagnostics() {
+        val transport = app.discordTransport
         val currentMode = RpcCoordinator.state.value.mode
         val isActive = currentMode != RpcMode.NONE
-        val mapped = ConnectionStateMapper.resolve(
-            isBroadcasting = isActive,
-            connectionMode = latestSettings.connectionMode,
-            directRpcActive = directActive,
-            nativeStatus = nativeStatus,
-            lastResultErrorType = lastResultType,
-        )
+
         val bloomState = when {
             !isActive -> BloomPresence.Idle
-            mapped == "connected" -> BloomPresence.Connected
-            mapped == "connecting" -> BloomPresence.Connecting
-            else -> BloomPresence.Idle
+            transport.isConnected -> BloomPresence.Connected
+            else -> BloomPresence.Connecting
         }
 
         val usageOk = AppDetector.hasUsageAccess(this)
@@ -865,15 +829,14 @@ class BloomService : Service() {
                 connectionState = bloomState,
                 isBroadcasting = isActive,
                 diagnostics = snap.diagnostics.copy(
-                    sdkMode = latestSettings.connectionMode.label,
-                    connectionStatus = "$mapped (sdk=$nativeStatus, mode=${currentMode.label})",
-                    authState = authState,
-                    lastClientResult = lastResultText,
+                    transport = "AIDL (IDiscordRpcService)",
+                    connectedPackage = transport.connectedPackage.ifEmpty { "-" },
+                    lastRpcAction = transport.lastAction,
+                    lastAckJson = transport.lastAckJson,
                     activeDetectorSource = detectorSource,
                     activeMediaSessionCount = mediaCount,
                     lastApiStatus = app.apiClient.lastStatus,
-                    lastTeardownEvent = lastTear,
-                    lastNativeError = lastErr,
+                    lastError = transport.lastError,
                 ),
             )
         }
@@ -952,7 +915,9 @@ class BloomService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         serviceScope.launch {
-            RpcCoordinator.stopAll { reason -> clearPresenceKeepingClientAlive(reason) }
+            RpcCoordinator.stopAll { reason ->
+                dispatcher.pauseAndClear(reason, disconnectAfterClear = true)
+            }
             stopSelf()
         }
         super.onTaskRemoved(rootIntent)
@@ -963,9 +928,11 @@ class BloomService : Service() {
         settingsJob?.cancel()
         statusJob?.cancel()
         unregisterMediaSessions()
-        dispatcher.stopCallbackPump()
-        if (DiscordBridge.isLibraryLoaded) {
-            DiscordBridge.nativeShutdown("service_destroy")
+        // Final guaranteed clear awaiting ACK before unbinding
+        kotlinx.coroutines.runBlocking {
+            runCatching {
+                dispatcher.pauseAndClear("service_destroy", disconnectAfterClear = true)
+            }
         }
         RpcCoordinator.forceIdleUi("Stopped")
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

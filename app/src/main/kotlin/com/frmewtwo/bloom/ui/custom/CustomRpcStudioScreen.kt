@@ -99,8 +99,8 @@ fun CustomRpcStudioScreen(
         scope.launch {
             uploadingSlot = target
             val uploadedUrl = withContext(Dispatchers.Default) {
-                val bytes = BitmapProcessor.decodeUriToWebp(context.contentResolver, uri) ?: return@withContext null
-                apiClient.uploadImage(apiBaseUrl, bytes, "image/webp", apiKey)
+                val bytes = BitmapProcessor.decodeUriToJpeg(context.contentResolver, uri) ?: return@withContext null
+                apiClient.uploadImage(apiBaseUrl, bytes, "image/jpeg", apiKey)
             }
             uploadingSlot = null
             if (!uploadedUrl.isNullOrBlank()) {
@@ -324,7 +324,7 @@ fun CustomRpcStudioScreen(
                 }
                 CountedField(smallText, { smallText = it.take(128) }, "Small Image Tooltip", 128)
                 if (uploadingSlot != null) {
-                    Text("Uploading $uploadingSlot image as 256px WebP…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text("Uploading $uploadingSlot image as 256px JPEG…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
