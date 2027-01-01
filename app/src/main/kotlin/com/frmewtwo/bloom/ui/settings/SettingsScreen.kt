@@ -15,10 +15,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -26,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -33,14 +38,18 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.QueryStats
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -87,6 +96,7 @@ import com.frmewtwo.bloom.ui.theme.BloomSpacing
 import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
 import com.frmewtwo.bloom.ui.theme.rememberBloomHaptics
 import com.frmewtwo.bloom.ui.theme.rememberReducedMotion
+import com.frmewtwo.bloom.util.DeviceInfo
 import kotlinx.coroutines.launch
 
 @Composable
@@ -100,6 +110,7 @@ fun SettingsScreen(
     apiClient: BloomApiClient,
     discordTransport: DiscordIpcTransport,
     onOpenAppearance: () -> Unit,
+    onReplayOnboarding: () -> Unit,
     onSetDiscordAppId: (Long) -> Unit,
     onSetUsagePollMs: (Long) -> Unit,
     onSetLauncherGraceMs: (Long) -> Unit,
@@ -120,6 +131,9 @@ fun SettingsScreen(
     val haptics = rememberBloomHaptics()
     val reducedMotion = rememberReducedMotion()
     val sem = LocalBloomSemanticColors.current
+    val isXiaomiDevice = remember { DeviceInfo.isXiaomiHyperOsOrMiui() }
+    val bgRowCount = if (isXiaomiDevice) 6 else 5
+    val deviceDiagnosticsLine = remember { DeviceInfo.diagnosticsLine() }
 
     var appIdText by remember(settings.discordAppId) { mutableStateOf(settings.discordAppId.toString()) }
     var testPresenceStatus by remember { mutableStateOf<String?>(null) }
@@ -133,6 +147,7 @@ fun SettingsScreen(
     var showApiConfig by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var showFormatting by remember { mutableStateOf(false) }
+    var showPrivacyInfo by remember { mutableStateOf(false) }
 
     var usagePollSlider by remember(settings.usagePollIntervalMs) {
         mutableFloatStateOf(settings.usagePollIntervalMs.toFloat())
@@ -146,6 +161,7 @@ fun SettingsScreen(
 
     val diagnosticsText = remember(diagnostics, usageGranted, a11yConnected, nlsConnected) {
         buildString {
+            appendLine(deviceDiagnosticsLine)
             appendLine("transport: ${diagnostics.transport}")
             appendLine("discordPkg: ${diagnostics.connectedPackage}")
             appendLine("isOpen: ${diagnostics.isTransportOpen} | connecting: ${diagnostics.isConnectingAttempt} | published: ${diagnostics.hasPublishedActivity}")
@@ -167,13 +183,16 @@ fun SettingsScreen(
         }.trimEnd()
     }
 
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = BloomSpacing.ScreenHorizontal,
             end = BloomSpacing.ScreenHorizontal,
-            top = BloomSpacing.sm,
-            bottom = BloomSpacing.NavBottomClearance,
+            top = statusBarTop + BloomSpacing.sm,
+            bottom = navBarBottom + BloomSpacing.NavBottomClearance,
         ),
         verticalArrangement = Arrangement.spacedBy(BloomSpacing.md),
     ) {
@@ -386,7 +405,7 @@ fun SettingsScreen(
                 SegmentedSectionLabel("Background Operation")
                 SegmentedSettingRow(
                     index = 0,
-                    count = 6,
+                    count = bgRowCount,
                     title = "Usage Access",
                     subtitle = if (usageGranted) "Granted — primary app detector" else "Required for Apps mode",
                     icon = if (usageGranted) Icons.Rounded.CheckCircle else Icons.Rounded.QueryStats,
@@ -396,7 +415,7 @@ fun SettingsScreen(
                 )
                 SegmentedSettingRow(
                     index = 1,
-                    count = 6,
+                    count = bgRowCount,
                     title = "Notification Access",
                     subtitle = if (nlsConnected) "Connected — media session listener active" else "Required for Media mode",
                     icon = if (nlsConnected) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
@@ -406,7 +425,7 @@ fun SettingsScreen(
                 )
                 SegmentedSettingRow(
                     index = 2,
-                    count = 6,
+                    count = bgRowCount,
                     title = "Accessibility Service",
                     subtitle = if (a11yConnected) "Active • Instant Boost" else "Optional — <100 ms app switching",
                     icon = Icons.Rounded.Bolt,
@@ -452,7 +471,7 @@ fun SettingsScreen(
                 )
                 SegmentedSettingRow(
                     index = 3,
-                    count = 6,
+                    count = bgRowCount,
                     title = "Pause on screen off",
                     subtitle = "Clears app presence while locked",
                     icon = Icons.Rounded.Schedule,
@@ -470,7 +489,7 @@ fun SettingsScreen(
                 )
                 SegmentedSettingRow(
                     index = 4,
-                    count = 6,
+                    count = bgRowCount,
                     title = "Detection timing",
                     subtitle = "Polling ${usagePollSlider.toInt()} ms • Launcher grace ${"%.1f".format(graceSlider)} s",
                     icon = Icons.Rounded.Tune,
@@ -494,32 +513,34 @@ fun SettingsScreen(
                         )
                     },
                 )
-                SegmentedSettingRow(
-                    index = 5,
-                    count = 6,
-                    title = "HyperOS 3 checklist",
-                    subtitle = "Keep background service alive on Xiaomi / POCO",
-                    icon = Icons.Rounded.BatteryChargingFull,
-                    iconTint = sem.warning,
-                    iconContainer = sem.warningContainer,
-                    trailing = {
-                        Icon(
-                            if (showHyperOsGuide) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    onClick = { showHyperOsGuide = !showHyperOsGuide },
-                    expandedContent = if (showHyperOsGuide) {
-                        {
-                            Text(
-                                text = "• Background Autostart → ON\n• Battery Saver → No restrictions\n• Lock Bloom in Recents\n• Pause app activity if unused → OFF",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (isXiaomiDevice) {
+                    SegmentedSettingRow(
+                        index = 5,
+                        count = bgRowCount,
+                        title = "HyperOS 3 checklist",
+                        subtitle = "Keep background service alive on Xiaomi / Redmi / POCO",
+                        icon = Icons.Rounded.BatteryChargingFull,
+                        iconTint = sem.warning,
+                        iconContainer = sem.warningContainer,
+                        trailing = {
+                            Icon(
+                                if (showHyperOsGuide) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-                    } else null,
-                )
+                        },
+                        onClick = { showHyperOsGuide = !showHyperOsGuide },
+                        expandedContent = if (showHyperOsGuide) {
+                            {
+                                Text(
+                                    text = "• Background Autostart → ON\n• Battery Saver → No restrictions\n• Lock Bloom in Recents\n• Pause app activity if unused → OFF",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else null,
+                    )
+                }
             }
         }
 
@@ -619,8 +640,8 @@ fun SettingsScreen(
                 SegmentedSectionLabel("About")
                 SegmentedSettingRow(
                     index = 0,
-                    count = 1,
-                    title = "Bloom v${BuildConfig.VERSION_NAME}",
+                    count = 6,
+                    title = "Bloom v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     subtitle = "Pure Kotlin AIDL • Soft Botanical Expressive",
                     icon = Icons.Rounded.Info,
                     trailing = {
@@ -631,6 +652,104 @@ fun SettingsScreen(
                             modifier = Modifier.size(26.dp),
                         )
                     },
+                )
+                SegmentedSettingRow(
+                    index = 1,
+                    count = 6,
+                    title = "Source code",
+                    subtitle = "github.com/frmewtwo/bloom",
+                    icon = Icons.Rounded.Code,
+                    iconTint = sem.info,
+                    iconContainer = sem.infoContainer,
+                    trailing = {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open source repository",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/frmewtwo/bloom")))
+                        }.onFailure {
+                            Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+                SegmentedSettingRow(
+                    index = 2,
+                    count = 6,
+                    title = "Releases & updates",
+                    subtitle = "Check for newer APKs on GitHub",
+                    icon = Icons.Rounded.NewReleases,
+                    iconTint = sem.connected,
+                    iconContainer = sem.connectedContainer,
+                    trailing = {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open releases page",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/frmewtwo/bloom/releases")))
+                        }.onFailure {
+                            Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+                SegmentedSettingRow(
+                    index = 3,
+                    count = 6,
+                    title = "Privacy & license",
+                    subtitle = "Local detection • No analytics or ads",
+                    icon = Icons.Rounded.PrivacyTip,
+                    iconTint = sem.media,
+                    iconContainer = sem.mediaContainer,
+                    trailing = {
+                        Icon(
+                            if (showPrivacyInfo) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    onClick = { showPrivacyInfo = !showPrivacyInfo },
+                    expandedContent = if (showPrivacyInfo) {
+                        {
+                            Text(
+                                text = "Privacy: App and media detection run locally on your device. Presence is sent directly to Discord over official AIDL IPC with no user tokens, ads, or analytics. Cover art uses iTunes/Deezer lookups and optional bloom-api relay (24 h TTL).\n\nLicense: Licensed under the GNU General Public License v3.0 (GPL-3.0). See LICENSE in the repository.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else null,
+                )
+                SegmentedSettingRow(
+                    index = 4,
+                    count = 6,
+                    title = "Device & version info",
+                    subtitle = deviceDiagnosticsLine,
+                    icon = Icons.Rounded.ContentCopy,
+                    iconTint = sem.info,
+                    iconContainer = sem.infoContainer,
+                    onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("Bloom Device Info", deviceDiagnosticsLine))
+                        Toast.makeText(context, "Copied device info", Toast.LENGTH_SHORT).show()
+                    },
+                )
+                SegmentedSettingRow(
+                    index = 5,
+                    count = 6,
+                    title = "Replay onboarding",
+                    subtitle = "Walk through setup steps again",
+                    icon = Icons.Rounded.Replay,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    iconContainer = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    onClick = onReplayOnboarding,
                 )
             }
         }

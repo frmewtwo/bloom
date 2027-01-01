@@ -602,4 +602,18 @@ class BloomCoreTests {
         assertEquals("abcdef012345.jpg", upload.id)
         assertFalse(upload.cached)
     }
+
+    @Test
+    fun deviceInfo_gatesHyperOsAndMiuiProperly() {
+        val info = com.frmewtwo.bloom.util.DeviceInfo
+        assertTrue(info.isXiaomiHyperOsOrMiui(manufacturer = "Xiaomi", brand = "POCO", hyperOsVersion = null, miuiVersion = null))
+        assertTrue(info.isXiaomiHyperOsOrMiui(manufacturer = "xiaomi", brand = "redmi", hyperOsVersion = null, miuiVersion = null))
+        assertTrue(info.isXiaomiHyperOsOrMiui(manufacturer = "Other", brand = "Other", hyperOsVersion = "OS2.0.1", miuiVersion = null))
+        assertTrue(info.isXiaomiHyperOsOrMiui(manufacturer = "Other", brand = "Other", hyperOsVersion = null, miuiVersion = "V816"))
+        assertFalse(info.isXiaomiHyperOsOrMiui(manufacturer = "Google", brand = "google", hyperOsVersion = null, miuiVersion = null))
+        assertFalse(info.isXiaomiHyperOsOrMiui(manufacturer = "Samsung", brand = "samsung", hyperOsVersion = "", miuiVersion = ""))
+        assertEquals("HyperOS OS2.0.1", info.hyperOsOrMiuiLabel(hyperOsVersion = "OS2.0.1", miuiVersion = "V816"))
+        assertEquals("MIUI V14", info.hyperOsOrMiuiLabel(hyperOsVersion = "", miuiVersion = "V14"))
+        assertNull(info.hyperOsOrMiuiLabel(hyperOsVersion = null, miuiVersion = null))
+    }
 }

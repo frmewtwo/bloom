@@ -2,7 +2,6 @@ package com.frmewtwo.bloom.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -86,15 +85,4 @@ fun BloomHeader(
             }
         }
     }
-}
-
-@Composable
-fun BloomSectionCard(
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    ExpressiveCard(
-        modifier = modifier,
-        content = content,
-    )
 }

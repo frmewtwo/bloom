@@ -188,9 +188,6 @@ fun BloomTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            WindowCompat.setDecorFitsSystemWindows(window, false)
-            window.statusBarColor = android.graphics.Color.TRANSPARENT
-            window.navigationBarColor = android.graphics.Color.TRANSPARENT
             val ctrl = WindowCompat.getInsetsController(window, view)
             ctrl.isAppearanceLightStatusBars = !isDark
             ctrl.isAppearanceLightNavigationBars = !isDark

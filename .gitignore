@@ -10,6 +10,10 @@ build/
 local.properties
 *.jks
 *.keystore
+*.p12
+*.b64
+*.age
+.keystore-pass
 
 # Native CMake build artifacts
 .cxx/

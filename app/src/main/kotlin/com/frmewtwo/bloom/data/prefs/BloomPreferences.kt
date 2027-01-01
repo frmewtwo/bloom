@@ -104,6 +104,7 @@ data class BloomSettings(
     val showPausedMedia: Boolean = false,
     val pausedMediaTimeoutSec: Int = 60,
     val pauseOnScreenOff: Boolean = true,
+    val hasCompletedOnboarding: Boolean = false,
     val customRpc: CustomRpcConfig = CustomRpcConfig(),
 )
 
@@ -133,6 +134,7 @@ class BloomPreferences(private val context: Context) {
         val SHOW_PAUSED_MEDIA = booleanPreferencesKey("show_paused_media")
         val PAUSED_MEDIA_TIMEOUT_SEC = intPreferencesKey("paused_media_timeout_sec")
         val PAUSE_ON_SCREEN_OFF = booleanPreferencesKey("pause_on_screen_off")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
 
         val CUSTOM_VERB = stringPreferencesKey("custom_verb")
         val CUSTOM_STATUS_DISPLAY = intPreferencesKey("custom_status_display")
@@ -192,6 +194,7 @@ class BloomPreferences(private val context: Context) {
             showPausedMedia = prefs[Keys.SHOW_PAUSED_MEDIA] ?: false,
             pausedMediaTimeoutSec = (prefs[Keys.PAUSED_MEDIA_TIMEOUT_SEC] ?: 60).coerceIn(30, 300),
             pauseOnScreenOff = prefs[Keys.PAUSE_ON_SCREEN_OFF] ?: true,
+            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
             customRpc = CustomRpcConfig(
                 verb = ActivityVerb.fromLabel(prefs[Keys.CUSTOM_VERB] ?: "Playing"),
                 statusDisplayMode = StatusDisplayMode.fromSdkValue(
@@ -306,6 +309,10 @@ class BloomPreferences(private val context: Context) {
 
     suspend fun setPauseOnScreenOff(enabled: Boolean) {
         context.dataStore.edit { it[Keys.PAUSE_ON_SCREEN_OFF] = enabled }
+    }
+
+    suspend fun setHasCompletedOnboarding(completed: Boolean) {
+        context.dataStore.edit { it[Keys.HAS_COMPLETED_ONBOARDING] = completed }
     }
 
     suspend fun setCustomRpc(config: CustomRpcConfig) {
