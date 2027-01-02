@@ -35,6 +35,7 @@ import com.frmewtwo.bloom.brand.BloomPresence
 import com.frmewtwo.bloom.data.db.RecentActivityEntity
 import com.frmewtwo.bloom.data.prefs.BloomSettings
 import com.frmewtwo.bloom.data.prefs.RpcMode
+import com.frmewtwo.bloom.data.prefs.SpoofTarget
 import com.frmewtwo.bloom.data.prefs.TimestampMode
 import com.frmewtwo.bloom.discord.ActivityVerb
 import com.frmewtwo.bloom.discord.PresenceButton
@@ -149,7 +150,7 @@ class BloomService : Service() {
         statusJob = serviceScope.launch {
             while (isActive) {
                 if (latestSettings.transportMode != com.frmewtwo.bloom.data.prefs.TransportMode.AIDL_ONLY) {
-                    app.discordTransport.fallback.pumpCallbacksAndSyncToken()
+                    app.discordTransport.fallback.syncToken()
                 }
                 syncDiagnostics()
                 delay(500L)
@@ -232,6 +233,8 @@ class BloomService : Service() {
     private fun startMediaSource(generation: Long): Job = serviceScope.launch {
         val arbitrator = MediaArbitrator()
         var pausedSinceMs = -1L
+        var pausedSessionKey: String? = null
+        var previousSettings = latestSettings
 
         BloomNotificationListener.requestRebindIfDisconnected(this@BloomService)
         registerMediaSessionsListener()
@@ -256,6 +259,16 @@ class BloomService : Service() {
                 }
 
                 val settings = latestSettings
+                val identity = settings.spoofTarget
+                val presentationChanged = settings.spoofPrivacyMode != previousSettings.spoofPrivacyMode ||
+                    settings.privacyMode != previousSettings.privacyMode ||
+                    settings.spoofShowArtwork != previousSettings.spoofShowArtwork ||
+                    settings.spoofShowTimestamps != previousSettings.spoofShowTimestamps ||
+                    settings.transportMode != previousSettings.transportMode
+                if (identity != previousSettings.spoofTarget || (identity != SpoofTarget.NONE && presentationChanged)) {
+                    dispatcher.clearKeepOpen("streaming_settings_changed", settings.discordAppId)
+                }
+                previousSettings = settings
                 val events = synchronized(activeMediaLock) { activeMediaSnapshot } +
                     EngineBus.notificationMedia.value.values
                 val priorities = runCatching {
@@ -267,30 +280,35 @@ class BloomService : Service() {
                     nowElapsedMs = nowElapsed,
                     packagePriorities = priorities,
                 )
+                val showPaused = if (identity == SpoofTarget.NONE) settings.showPausedMedia else settings.spoofShowPaused
+                val pausedKey = rawWinner?.takeIf { it.playbackState == MediaPlaybackStates.STATE_PAUSED }?.key
+                if (pausedKey != pausedSessionKey) {
+                    pausedSessionKey = pausedKey
+                    pausedSinceMs = nowElapsed
+                }
                 val isMediaActive = rawWinner?.playbackState == MediaPlaybackStates.STATE_PLAYING ||
                     rawWinner?.playbackState == MediaPlaybackStates.STATE_BUFFERING
 
                 val chosenEvent = if (rawWinner != null) {
                     if (isMediaActive) {
-                        pausedSinceMs = -1L
                         events.firstOrNull { it.candidate.key == rawWinner.key }
-                    } else if (!settings.instantClear && settings.showPausedMedia && rawWinner.playbackState == MediaPlaybackStates.STATE_PAUSED) {
-                        if (pausedSinceMs < 0L) pausedSinceMs = nowElapsed
+                    } else if (!settings.instantClear && showPaused && pausedKey != null) {
                         if ((nowElapsed - pausedSinceMs) / 1000L <= settings.pausedMediaTimeoutSec) {
                             events.firstOrNull { it.candidate.key == rawWinner.key }
                         } else null
                     } else null
-                } else {
-                    pausedSinceMs = -1L
-                    null
-                }
+                } else null
 
-                if (chosenEvent != null) {
-                    val payload = buildMediaPayload(settings, arbitrator, chosenEvent, generation, nowWall, nowElapsed)
-                    if (payload != null) {
-                        val playing = chosenEvent.candidate.playbackState == MediaPlaybackStates.STATE_PLAYING
-                        dispatchIfActive(generation, RpcMode.MEDIA, payload, isPlaybackActive = playing)
-                    }
+                val payload = when {
+                    chosenEvent != null ->
+                        buildMediaPayload(settings, arbitrator, chosenEvent, generation, nowWall, nowElapsed)
+                    rawWinner == null && identity != SpoofTarget.NONE && settings.spoofShowBrowsing ->
+                        buildBrowsingPayload(settings)
+                    else -> null
+                }
+                if (payload != null) {
+                    val playing = chosenEvent?.candidate?.playbackState == MediaPlaybackStates.STATE_PLAYING
+                    dispatchIfActive(generation, RpcMode.MEDIA, payload, isPlaybackActive = playing)
                 } else {
                     dispatcher.clearKeepOpen("waiting_for_media", settings.discordAppId)
                     val nlsOk = BloomNotificationListener.hasNotificationListenerAccess(this@BloomService)
@@ -299,6 +317,7 @@ class BloomService : Service() {
                             it.copy(
                                 hasLiveActivity = false,
                                 isPlaybackActive = false,
+                                streamingIdentity = SpoofTarget.NONE,
                                 title = "Waiting for media",
                                 subtitle = if (EngineBus.nlsConnected.value || nlsOk) {
                                     "Play LastWave, Spotify, YouTube, or any player"
@@ -598,6 +617,8 @@ class BloomService : Service() {
                     isBroadcasting = true,
                     hasLiveActivity = true,
                     isPlaybackActive = isPlaybackActive,
+                    streamingIdentity = SpoofTarget.entries.firstOrNull { it.appId == payload.applicationIdOverride }
+                        ?: SpoofTarget.NONE,
                     title = displayTitle,
                     subtitle = displaySubtitle,
                     verb = payload.verb,
@@ -738,6 +759,30 @@ class BloomService : Service() {
         )
     }
 
+    private suspend fun buildBrowsingPayload(settings: BloomSettings): PresencePayload? {
+        if (!screenInteractive) return null
+        val foregroundPackage = if (EngineBus.a11yConnected.value) {
+            EngineBus.foregroundCandidate.value
+        } else if (AppDetector.hasUsageAccess(this)) {
+            AppDetector.queryLatestForegroundPackage(this)
+        } else null
+        val identity = settings.spoofTarget
+        val packageName = foregroundPackage?.takeIf { it in identity.packageNames } ?: return null
+        val override = app.database.appOverrideDao().get(packageName)
+        if (override?.hidden == true) return null
+        val privateMode = settings.privacyMode || settings.spoofPrivacyMode || override?.privacyMode == true
+        return PresencePayload(
+            name = identity.label,
+            verb = ActivityVerb.WATCHING,
+            statusDisplayMode = StatusDisplayMode.NAME,
+            details = if (privateMode) "Watching ${identity.label}" else "Browsing",
+            state = if (privateMode) "Privacy mode" else "Browsing catalog",
+            sourcePackage = packageName,
+            sourceLabel = identity.label,
+            applicationIdOverride = identity.appId,
+        )
+    }
+
     private suspend fun buildMediaPayload(
         settings: BloomSettings,
         arbitrator: MediaArbitrator,
@@ -755,25 +800,33 @@ class BloomService : Service() {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(c.packageName, 0)).toString()
         }.getOrDefault(c.packageName.substringAfterLast('.'))
 
+        val identity = settings.spoofTarget
+        val spoofing = identity != SpoofTarget.NONE
+        val identityId = identity.appId.takeIf { spoofing }
+        val sourceLabel = if (spoofing) identity.label else appLabel
         val isYouTubeVideo = MusicArtworkResolver.isYouTubeVideoPackage(c.packageName)
-        val verb = override?.verbOverride?.takeIf { !it.equals("Auto", ignoreCase = true) }
+        val verb = if (spoofing) ActivityVerb.WATCHING else override?.verbOverride?.takeIf { !it.equals("Auto", ignoreCase = true) }
             ?.let { ActivityVerb.fromLabel(it) }
             ?: if (isYouTubeVideo) ActivityVerb.WATCHING else Categorizer.categorizeMedia(
                 c.packageName,
                 hasVideoDurationHint = c.durationMs > 8 * 60 * 1000L,
             )
-        val statusDisplay = override?.statusDisplayOverride?.let { StatusDisplayMode.fromSdkValue(it) }
+        val statusDisplay = if (spoofing) StatusDisplayMode.NAME else override?.statusDisplayOverride?.let { StatusDisplayMode.fromSdkValue(it) }
             ?: settings.defaultStatusDisplayMode
 
-        val privateMode = settings.privacyMode || (override?.privacyMode == true)
-        val showArt = override?.showArtwork ?: true
-        val showTs = settings.showElapsedTimestamps && (override?.showTimestamps ?: true)
+        val privateMode = settings.privacyMode || override?.privacyMode == true ||
+            (spoofing && settings.spoofPrivacyMode)
+        val showArt = (override?.showArtwork ?: true) && (!spoofing || settings.spoofShowArtwork)
+        val showTs = settings.showElapsedTimestamps && (override?.showTimestamps ?: true) &&
+            (!spoofing || settings.spoofShowTimestamps)
         val isLive = ActivityFormatter.isLiveStream(c.durationMs, c.title, c.artist)
         val isPlaying = c.playbackState == MediaPlaybackStates.STATE_PLAYING
-        val statusText = ActivityFormatter.resolvePlaybackStatusLabel(isLive = isLive, isPlaying = isPlaying)
+        val statusText = if (c.playbackState == MediaPlaybackStates.STATE_BUFFERING && spoofing) {
+            "Buffering"
+        } else ActivityFormatter.resolvePlaybackStatusLabel(isLive = isLive, isPlaying = isPlaying)
         val formattedTitle = ActivityFormatter.formatEpisodeTitle(c.title)
 
-        val name = override?.customName?.takeIf { it.isNotBlank() }
+        val name = if (spoofing) identity.label else override?.customName?.takeIf { it.isNotBlank() }
             ?.let { TemplateExpander.expand(it, appLabel, formattedTitle, c.artist, c.album) } ?: appLabel
 
         if (privateMode) {
@@ -785,7 +838,8 @@ class BloomService : Service() {
                     details = formattedTitle,
                     state = c.artist,
                     sourcePackage = c.packageName,
-                    sourceLabel = appLabel,
+                    sourceLabel = sourceLabel,
+                    applicationIdOverride = identityId,
                 ),
             )
         }
@@ -798,13 +852,13 @@ class BloomService : Service() {
 
         val details = override?.customTitle?.takeIf { it.isNotBlank() }
             ?.let { TemplateExpander.expand(it, appLabel, formattedTitle, c.artist, c.album) } ?: formattedTitle
-        val state = override?.customDetails?.takeIf { it.isNotBlank() }
+        val state = if (spoofing && !isPlaying) statusText else override?.customDetails?.takeIf { it.isNotBlank() }
             ?.let { TemplateExpander.expand(it, appLabel, formattedTitle, c.artist, c.album) }
-            ?: c.artist.ifBlank { c.album.ifBlank { appLabel } }
+            ?: c.artist.ifBlank { c.album.ifBlank { sourceLabel } }
 
         val customLarge = PresenceValidator.sanitizeImageUrl(override?.largeImageOverride)
         val customSmall = PresenceValidator.sanitizeImageUrl(override?.smallImageOverride)
-        val appIconSmall = if (!showArt) {
+        val appIconSmall = if (!showArt || spoofing) {
             ""
         } else {
             customSmall.ifEmpty {
@@ -834,6 +888,8 @@ class BloomService : Service() {
                         allowBitmapUpload = settings.uploadYouTubeCoverArt,
                         onLateReady = { lateUrl ->
                             serviceScope.launch {
+                                // The media loop applies current identity and privacy settings to cached artwork.
+                                if (spoofing || latestSettings.spoofTarget != SpoofTarget.NONE) return@launch
                                 dispatchIfActive(
                                     generation,
                                     RpcMode.MEDIA,
@@ -859,8 +915,9 @@ class BloomService : Service() {
             details = details, state = state,
             largeImageUrl = resolvedLarge, largeText = c.album.ifBlank { formattedTitle },
             smallImageUrl = if (resolvedLarge != appIconSmall) appIconSmall else "",
-            smallText = smallBadgeText, startEpochSec = startSec, endEpochSec = endSec,
-            sourcePackage = c.packageName, sourceLabel = appLabel,
+            smallText = if (spoofing) "" else smallBadgeText, startEpochSec = startSec, endEpochSec = endSec,
+            sourcePackage = c.packageName, sourceLabel = sourceLabel,
+            applicationIdOverride = identityId,
         )
     }
 

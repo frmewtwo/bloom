@@ -5,12 +5,16 @@ import com.frmewtwo.bloom.artwork.YouTubeThumbnailGuard
 import com.frmewtwo.bloom.data.api.BloomApiClient
 import com.frmewtwo.bloom.data.db.CustomPresetEntity
 import com.frmewtwo.bloom.data.prefs.RpcMode
+import com.frmewtwo.bloom.data.prefs.SpoofTarget
 import com.frmewtwo.bloom.discord.ActivityVerb
 import com.frmewtwo.bloom.discord.DiscordIpcProtocol
 import com.frmewtwo.bloom.discord.PresenceButton
+import com.frmewtwo.bloom.discord.PresenceDispatcher
 import com.frmewtwo.bloom.discord.PresencePayload
 import com.frmewtwo.bloom.discord.PresenceRateLimiter
+import com.frmewtwo.bloom.discord.PresenceTransport
 import com.frmewtwo.bloom.discord.PresenceValidator
+import com.frmewtwo.bloom.discord.RpcFrameReply
 import com.frmewtwo.bloom.discord.StatusDisplayMode
 import com.frmewtwo.bloom.discord.TemplateExpander
 import com.frmewtwo.bloom.engine.AppDebounceMachine
@@ -21,9 +25,12 @@ import com.frmewtwo.bloom.engine.MediaPlaybackStates
 import com.frmewtwo.bloom.engine.MediaSessionCandidate
 import com.frmewtwo.bloom.engine.RpcCoordinator
 import com.frmewtwo.bloom.engine.UsageEventRecord
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -37,6 +44,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BloomCoreTests {
+
+    @Test
+    fun presenceDispatcher_usesEachStreamingIdentityAndRestoresDefault() = runBlocking {
+        val appIds = Channel<Long>(Channel.UNLIMITED)
+        val transport = object : PresenceTransport {
+            override val isOpen = true
+            override val isConnecting = false
+            override val hasPublishedActivity = false
+            override val connectedPackage = ""
+            override val lastAckJson = ""
+            override val lastAction = ""
+            override val lastError = ""
+
+            override fun setStateListener(listener: (() -> Unit)?) = Unit
+            override fun recentEvents() = emptyList<String>()
+            override suspend fun clearActivity(reason: String, disconnectAfterClear: Boolean, appIdForReconnect: Long) = null
+            override suspend fun close(reason: String) = Unit
+
+            override suspend fun sendActivity(appId: Long, payload: PresencePayload): RpcFrameReply {
+                appIds.send(appId)
+                return RpcFrameReply(nonce = "presence", cmd = "SET_ACTIVITY", evt = null, ok = true, rawJson = "")
+            }
+        }
+        val dispatcher = PresenceDispatcher(this, transport)
+        val defaultId = BuildConfig.DISCORD_APP_ID
+        dispatcher.beginGeneration(nextGen = 1L, targetAppId = defaultId)
+        val payload = PresencePayload(name = "Bloom", verb = ActivityVerb.WATCHING, details = "A show", state = "")
+        for (appId in listOf(SpoofTarget.NETFLIX.appId, SpoofTarget.CRUNCHYROLL.appId, null)) {
+            dispatcher.enqueue(1L, payload.copy(applicationIdOverride = appId))
+            assertEquals(appId ?: defaultId, withTimeout(5_000L) { appIds.receive() })
+        }
+    }
 
     @Test
     fun discordIpc_serializesSetActivityAndClearNullAndOmitsInvalidAssets() {

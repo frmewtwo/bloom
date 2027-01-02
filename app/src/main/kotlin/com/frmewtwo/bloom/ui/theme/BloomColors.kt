@@ -84,7 +84,6 @@ data class BloomSemanticColors(
     val mutedError: Color,
     val mutedErrorContainer: Color,
     val ambientGlow: Color,
-    val subtleBorder: Color,
 )
 
 val LocalBloomSemanticColors = staticCompositionLocalOf {
@@ -100,6 +99,5 @@ val LocalBloomSemanticColors = staticCompositionLocalOf {
         mutedError = BloomAnchors.ErrorDark,
         mutedErrorContainer = BloomAnchors.ErrorContainerDark,
         ambientGlow = BloomAnchors.OrchidPrimary.copy(alpha = 0.09f),
-        subtleBorder = Color(0xFF474154).copy(alpha = 0.55f),
     )
 }

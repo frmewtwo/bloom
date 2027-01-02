@@ -46,6 +46,7 @@ import com.frmewtwo.bloom.ui.navigation.BloomRoute
 import com.frmewtwo.bloom.ui.navigation.BloomTab
 import com.frmewtwo.bloom.ui.onboarding.OnboardingScreen
 import com.frmewtwo.bloom.ui.screens.AppearanceScreen
+import com.frmewtwo.bloom.ui.settings.StreamingIdentityScreen
 import com.frmewtwo.bloom.ui.settings.SettingsScreen
 import com.frmewtwo.bloom.ui.theme.BloomMotion
 import com.frmewtwo.bloom.ui.theme.rememberReducedMotion
@@ -109,7 +110,7 @@ fun BloomRoot(
 
     BackHandler(enabled = !showOnboarding && (route !is BloomRoute.Tab || activeTab != BloomTab.HOME)) {
         route = when (route) {
-            BloomRoute.Appearance, BloomRoute.AdvancedDiagnostics -> BloomRoute.Tab(BloomTab.SETTINGS)
+            BloomRoute.Appearance, BloomRoute.StreamingIdentity, BloomRoute.AdvancedDiagnostics -> BloomRoute.Tab(BloomTab.SETTINGS)
             BloomRoute.CustomStudio -> BloomRoute.Tab(BloomTab.HOME)
             is BloomRoute.Tab -> BloomRoute.Tab(BloomTab.HOME)
         }
@@ -181,6 +182,13 @@ fun BloomRoot(
                             onSetArtworkPalette = { scope.launch { app.preferences.setArtworkDynamicPalette(it) } },
                         )
 
+                        BloomRoute.StreamingIdentity -> StreamingIdentityScreen(
+                            settings = settings,
+                            state = state,
+                            preferences = app.preferences,
+                            onBack = { route = BloomRoute.Tab(BloomTab.SETTINGS) },
+                        )
+
                         BloomRoute.AdvancedDiagnostics -> com.frmewtwo.bloom.ui.settings.AdvancedDiagnosticsScreen(
                             settings = settings,
                             usageGranted = usageGranted,
@@ -247,6 +255,7 @@ fun BloomRoot(
                                 preferences = app.preferences,
                                 discordTransport = app.discordTransport,
                                 onOpenAppearance = { route = BloomRoute.Appearance },
+                                onOpenStreamingIdentity = { route = BloomRoute.StreamingIdentity },
                                 onOpenAdvancedDiagnostics = { route = BloomRoute.AdvancedDiagnostics },
                                 onReplayOnboarding = { replayingOnboarding = true },
                                 onSetTransportMode = { scope.launch { app.preferences.setTransportMode(it) } },

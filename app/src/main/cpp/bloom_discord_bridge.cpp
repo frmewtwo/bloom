@@ -623,10 +623,12 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeUpdatePresence(
     }
     g_last_activity = activity;
     g_has_last_activity = true;
+    g_client->SetOnlineStatus(discordpp::StatusType::Online, [](discordpp::ClientResult result) {
+        if (!result.Successful()) LOGW("SetOnlineStatus failed: %d", result.ErrorCode());
+    });
     g_client->UpdateRichPresence(activity, [](discordpp::ClientResult result) {
         record_rpc_result(result);
     });
-    discordpp::RunCallbacks();
     return 0;
 }
 

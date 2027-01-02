@@ -165,7 +165,6 @@ fun BloomTheme(
             mutedError = BloomAnchors.ErrorDark,
             mutedErrorContainer = BloomAnchors.ErrorContainerDark,
             ambientGlow = animatedScheme.primary.copy(alpha = 0.085f),
-            subtleBorder = animatedScheme.outlineVariant.copy(alpha = if (amoledBlack) 0.45f else 0.55f),
         )
     } else {
         BloomSemanticColors(
@@ -180,7 +179,6 @@ fun BloomTheme(
             mutedError = BloomAnchors.ErrorLight,
             mutedErrorContainer = BloomAnchors.ErrorContainerLight,
             ambientGlow = animatedScheme.primary.copy(alpha = 0.075f),
-            subtleBorder = animatedScheme.outlineVariant.copy(alpha = 0.48f),
         )
     }
 

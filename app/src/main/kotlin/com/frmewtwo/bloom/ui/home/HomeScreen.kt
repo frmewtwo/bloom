@@ -1,7 +1,6 @@
 package com.frmewtwo.bloom.ui.home
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +36,7 @@ import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -148,6 +148,13 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
+                val scheme = MaterialTheme.colorScheme
+                val profileColors = FilterChipDefaults.filterChipColors(
+                    containerColor = scheme.surfaceContainer,
+                    selectedContainerColor = scheme.secondaryContainer,
+                    selectedLabelColor = scheme.onSecondaryContainer,
+                    selectedLeadingIconColor = scheme.onSecondaryContainer,
+                )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item {
                         FilterChip(
@@ -160,6 +167,8 @@ fun HomeScreen(
                             leadingIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             label = { Text("Media") },
                             shape = CircleShape,
+                            colors = profileColors,
+                            border = null,
                         )
                     }
                     item {
@@ -173,6 +182,8 @@ fun HomeScreen(
                             leadingIcon = { Icon(Icons.Rounded.SportsEsports, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             label = { Text("Apps") },
                             shape = CircleShape,
+                            colors = profileColors,
+                            border = null,
                         )
                     }
                     item {
@@ -186,6 +197,8 @@ fun HomeScreen(
                             leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             label = { Text("Custom") },
                             shape = CircleShape,
+                            colors = profileColors,
+                            border = null,
                         )
                     }
                     item {
@@ -198,6 +211,8 @@ fun HomeScreen(
                             leadingIcon = { Icon(Icons.Rounded.PrivacyTip, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             label = { Text("Privacy") },
                             shape = CircleShape,
+                            colors = profileColors,
+                            border = null,
                         )
                     }
                     item {
@@ -210,6 +225,8 @@ fun HomeScreen(
                             leadingIcon = { Icon(Icons.Rounded.PauseCircle, contentDescription = null, modifier = Modifier.size(16.dp)) },
                             label = { Text("Paused") },
                             shape = CircleShape,
+                            colors = profileColors,
+                            border = null,
                         )
                     }
                 }
@@ -294,7 +311,6 @@ fun HomeScreen(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = BloomShapeTokens.StandardCard,
-                border = BorderStroke(0.5.dp, sem.subtleBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(BloomShapeTokens.StandardCard)
@@ -497,7 +513,6 @@ private fun HealthMiniChip(
         color = bgColor,
         contentColor = fgColor,
         shape = CircleShape,
-        border = BorderStroke(0.5.dp, fgColor.copy(alpha = 0.35f)),
         modifier = modifier
             .clip(CircleShape)
             .clickable(onClick = onClick),
@@ -531,7 +546,6 @@ private fun RecentItemCard(
         color = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = BloomShapeTokens.StandardCard,
-        border = BorderStroke(0.5.dp, LocalBloomSemanticColors.current.subtleBorder),
         modifier = Modifier
             .width(156.dp)
             .clip(BloomShapeTokens.StandardCard)

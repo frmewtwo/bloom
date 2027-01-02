@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -110,6 +109,7 @@ fun SettingsScreen(
     preferences: BloomPreferences,
     discordTransport: RoutingPresenceTransport,
     onOpenAppearance: () -> Unit,
+    onOpenStreamingIdentity: () -> Unit,
     onOpenAdvancedDiagnostics: () -> Unit,
     onReplayOnboarding: () -> Unit,
     onSetTransportMode: (TransportMode) -> Unit,
@@ -204,10 +204,6 @@ fun SettingsScreen(
                                         MaterialTheme.colorScheme.surfaceContainerLow
                                     },
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(
-                                        width = if (selected) 1.dp else 0.5.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else sem.subtleBorder,
-                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
@@ -354,7 +350,7 @@ fun SettingsScreen(
                 SegmentedSectionLabel("Presence & Appearance")
                 SegmentedSettingRow(
                     index = 0,
-                    count = 5,
+                    count = 6,
                     title = "Appearance",
                     subtitle = "${settings.themeId.label} • ${settings.appearanceMode.label}${if (settings.amoledBlack) " • AMOLED" else ""}",
                     icon = Icons.Rounded.Palette,
@@ -371,7 +367,15 @@ fun SettingsScreen(
                 )
                 SegmentedSettingRow(
                     index = 1,
-                    count = 5,
+                    count = 6,
+                    title = "Streaming Identity",
+                    subtitle = settings.spoofTarget.label,
+                    icon = Icons.Rounded.Tune,
+                    onClick = onOpenStreamingIdentity,
+                )
+                SegmentedSettingRow(
+                    index = 2,
+                    count = 6,
                     title = "Privacy mode",
                     subtitle = "Hide exact song/video titles, buttons & timestamps",
                     icon = Icons.Rounded.PrivacyTip,
@@ -388,8 +392,8 @@ fun SettingsScreen(
                     },
                 )
                 SegmentedSettingRow(
-                    index = 2,
-                    count = 5,
+                    index = 3,
+                    count = 6,
                     title = "Instant clear",
                     subtitle = "Clear immediately on pause or app exit",
                     icon = Icons.Rounded.Schedule,
@@ -406,8 +410,8 @@ fun SettingsScreen(
                     },
                 )
                 SegmentedSettingRow(
-                    index = 3,
-                    count = 5,
+                    index = 4,
+                    count = 6,
                     title = "Upload YouTube / local cover art",
                     subtitle = "Music uses iTunes/Deezer first. Video thumbnails upload (24h TTL).",
                     icon = Icons.Rounded.CloudDone,
@@ -424,8 +428,8 @@ fun SettingsScreen(
                     },
                 )
                 SegmentedSettingRow(
-                    index = 4,
-                    count = 5,
+                    index = 5,
+                    count = 6,
                     title = "Presence & Media options",
                     subtitle = "Display: ${settings.defaultStatusDisplayMode.label} • ${priorityOrder.joinToString(" › ") { it.label }}",
                     icon = Icons.Rounded.Tune,

@@ -7,7 +7,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import com.frmewtwo.bloom.ui.theme.BloomMotion
 import com.frmewtwo.bloom.ui.theme.BloomShapeTokens
 import com.frmewtwo.bloom.ui.theme.BloomSpacing
-import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
 import com.frmewtwo.bloom.ui.theme.rememberReducedMotion
 
 @Composable
@@ -78,7 +76,6 @@ fun SegmentedSettingRow(
         color = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = shape,
-        border = BorderStroke(0.5.dp, LocalBloomSemanticColors.current.subtleBorder),
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)

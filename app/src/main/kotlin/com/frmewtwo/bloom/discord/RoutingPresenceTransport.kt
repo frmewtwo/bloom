@@ -60,6 +60,26 @@ class RoutingPresenceTransport(
         (aidl.recentEvents() + fallback.recentEvents()).takeLast(30)
 
     override suspend fun sendActivity(appId: Long, payload: PresencePayload): RpcFrameReply? {
+        if (payload.applicationIdOverride != null) {
+            if (fallback.hasPublishedActivity) {
+                fallback.clearActivity("streaming_identity", disconnectAfterClear = false, appIdForReconnect = 0L)
+            }
+            if (transportMode == TransportMode.FALLBACK_ONLY) {
+                if (aidl.hasPublishedActivity) {
+                    aidl.clearActivity("streaming_identity_requires_aidl", disconnectAfterClear = true, appIdForReconnect = 0L)
+                }
+                return null
+            }
+            if (aidl.hasPublishedActivity && aidl.boundAppId != appId) {
+                aidl.clearActivity("streaming_identity_changed", disconnectAfterClear = true, appIdForReconnect = 0L)
+            }
+            usingOAuth = false
+            activeBackendName = "Direct AIDL (IDiscordRpcService)"
+            return aidl.sendActivity(appId, payload)
+        }
+        if (aidl.hasPublishedActivity && aidl.boundAppId != appId) {
+            aidl.clearActivity("application_identity_changed", disconnectAfterClear = true, appIdForReconnect = 0L)
+        }
         return when (transportMode) {
             TransportMode.AIDL_ONLY -> {
                 usingOAuth = false
@@ -96,7 +116,7 @@ class RoutingPresenceTransport(
         appIdForReconnect: Long,
     ): RpcFrameReply? {
         val aidlReply = if (aidl.hasPublishedActivity || aidl.isOpen) {
-            aidl.clearActivity(reason, disconnectAfterClear, appIdForReconnect)
+            aidl.clearActivity(reason, disconnectAfterClear, aidl.boundAppId.takeIf { it > 0L } ?: appIdForReconnect)
         } else null
         val sdkReply = if (fallback.hasPublishedActivity || fallback.isOpen) {
             fallback.clearActivity(reason, disconnectAfterClear, appIdForReconnect)

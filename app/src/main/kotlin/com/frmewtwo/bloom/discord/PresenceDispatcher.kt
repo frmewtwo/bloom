@@ -3,6 +3,7 @@ package com.frmewtwo.bloom.discord
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -75,6 +76,7 @@ data class PresencePayload(
     val button2: PresenceButton? = null,
     val sourcePackage: String = "",
     val sourceLabel: String = "",
+    val applicationIdOverride: Long? = null,
 )
 
 /**
@@ -194,6 +196,8 @@ class PresenceDispatcher(
     private val rateLimiter: PresenceRateLimiter = PresenceRateLimiter(),
 ) {
     private val mutex = Mutex()
+    private val transportMutex = Mutex()
+    private var clearRevision = 0L
 
     @Volatile
     private var activeGeneration: Long = 0L
@@ -234,7 +238,7 @@ class PresenceDispatcher(
         mutex.withLock {
             if (paused || generation != activeGeneration) return
             // Strict semantic diffing: never re-send identical payloads
-            if (lastSent == sanitized) return
+            if (lastSent == sanitized && flushJob?.isActive != true) return
             pendingSlot = generation to sanitized
             if (flushJob?.isActive != true) {
                 flushJob = scope.launch(Dispatchers.IO) { drainLoop() }
@@ -244,6 +248,7 @@ class PresenceDispatcher(
 
     private suspend fun drainLoop() {
         while (true) {
+            var revision = 0L
             var skippedStale = false
             val pair = mutex.withLock {
                 if (paused) {
@@ -260,10 +265,16 @@ class PresenceDispatcher(
                     skippedStale = true
                     return@withLock null
                 }
+                if (lastSent == item.second) {
+                    pendingSlot = null
+                    flushJob = null
+                    return
+                }
                 if (!rateLimiter.tryAcquire()) {
                     return@withLock null
                 }
                 pendingSlot = null
+                revision = clearRevision
                 item
             }
             if (skippedStale) continue
@@ -272,11 +283,18 @@ class PresenceDispatcher(
                 continue
             }
             val (gen, next) = pair
-            val ack = transport.sendActivity(appId, next)
-            if (ack != null && ack.ok) {
-                mutex.withLock {
-                    if (!paused && gen == activeGeneration) {
-                        lastSent = next
+            transportMutex.withLock send@{
+                val targetAppId = mutex.withLock {
+                    if (!paused && gen == activeGeneration && revision == clearRevision) {
+                        next.applicationIdOverride ?: appId
+                    } else null
+                } ?: return@send
+                val ack = transport.sendActivity(targetAppId, next)
+                if (ack?.ok == true) {
+                    mutex.withLock {
+                        if (!paused && gen == activeGeneration && revision == clearRevision) {
+                            lastSent = next
+                        }
                     }
                 }
             }
@@ -286,15 +304,16 @@ class PresenceDispatcher(
     /**
      * Clears Discord activity while keeping the AIDL session OPEN (used for pause / Waiting for media).
      */
-    suspend fun clearKeepOpen(reason: String, targetAppId: Long = appId): RpcFrameReply? {
+    suspend fun clearKeepOpen(reason: String, targetAppId: Long = appId): RpcFrameReply? = transportMutex.withLock {
         val hasSentOrPublished = mutex.withLock {
             val had = lastSent != null || transport.hasPublishedActivity
+            clearRevision++
             lastSent = null
             pendingSlot = null
             had
         }
-        if (!hasSentOrPublished) return null
-        return transport.clearActivity(
+        if (!hasSentOrPublished) return@withLock null
+        transport.clearActivity(
             reason = reason,
             disconnectAfterClear = false,
             appIdForReconnect = targetAppId,
@@ -317,11 +336,13 @@ class PresenceDispatcher(
             rateLimiter.reset()
             flushJob.also { flushJob = null }
         }
-        jobToCancel?.cancel()
-        return transport.clearActivity(
-            reason = reason,
-            disconnectAfterClear = disconnectAfterClear,
-            appIdForReconnect = targetAppId,
-        )
+        jobToCancel?.cancelAndJoin()
+        return transportMutex.withLock {
+            transport.clearActivity(
+                reason = reason,
+                disconnectAfterClear = disconnectAfterClear,
+                appIdForReconnect = targetAppId,
+            )
+        }
     }
 }

@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -496,7 +495,6 @@ private fun DiagnosticCodeBox(text: String) {
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(0.5.dp, LocalBloomSemanticColors.current.subtleBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(

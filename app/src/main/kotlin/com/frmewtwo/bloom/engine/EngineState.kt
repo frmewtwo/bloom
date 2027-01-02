@@ -5,6 +5,7 @@ import android.media.session.MediaSession
 import android.net.Uri
 import com.frmewtwo.bloom.brand.BloomPresence
 import com.frmewtwo.bloom.data.prefs.RpcMode
+import com.frmewtwo.bloom.data.prefs.SpoofTarget
 import com.frmewtwo.bloom.discord.ActivityVerb
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,6 +54,7 @@ data class ActiveRpcState(
     val lastActiveSubtitle: String = "",
     val lastActiveSource: String = "",
     val diagnostics: LiveDiagnostics = LiveDiagnostics(),
+    val streamingIdentity: SpoofTarget = SpoofTarget.NONE,
 )
 
 /**

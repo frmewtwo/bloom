@@ -3,7 +3,6 @@ package com.frmewtwo.bloom.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -33,7 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.frmewtwo.bloom.data.prefs.RpcMode
 import com.frmewtwo.bloom.ui.theme.BloomMotion
-import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
 import com.frmewtwo.bloom.ui.theme.rememberBloomHaptics
 import com.frmewtwo.bloom.ui.theme.rememberReducedMotion
 
@@ -50,7 +48,6 @@ fun ConnectedModeSelector(
 ) {
     val reducedMotion = rememberReducedMotion()
     val haptics = rememberBloomHaptics()
-    val sem = LocalBloomSemanticColors.current
 
     val items = listOf(
         Triple(RpcMode.MEDIA, "Media", Icons.Rounded.GraphicEq),
@@ -84,14 +81,14 @@ fun ConnectedModeSelector(
                 label = "mode_ce_${mode.name}",
             )
             val selectedContainer = when (mode) {
-                RpcMode.MEDIA -> sem.mediaContainer
-                RpcMode.APPS -> sem.connectedContainer
+                RpcMode.MEDIA -> MaterialTheme.colorScheme.primaryContainer
+                RpcMode.APPS -> MaterialTheme.colorScheme.secondaryContainer
                 else -> MaterialTheme.colorScheme.primaryContainer
             }
             val selectedContent = when (mode) {
-                RpcMode.MEDIA -> sem.media
-                RpcMode.APPS -> sem.connected
-                else -> MaterialTheme.colorScheme.primary
+                RpcMode.MEDIA -> MaterialTheme.colorScheme.onPrimaryContainer
+                RpcMode.APPS -> MaterialTheme.colorScheme.onSecondaryContainer
+                else -> MaterialTheme.colorScheme.onPrimaryContainer
             }
             val bg by animateColorAsState(
                 targetValue = if (selected) selectedContainer else MaterialTheme.colorScheme.surfaceContainer,
@@ -119,10 +116,6 @@ fun ConnectedModeSelector(
                 color = bg,
                 contentColor = fg,
                 shape = shape,
-                border = BorderStroke(
-                    width = if (selected) 1.dp else 0.5.dp,
-                    color = if (selected) selectedContent.copy(alpha = 0.45f) else sem.subtleBorder,
-                ),
                 modifier = Modifier
                     .weight(1f)
                     .height(54.dp)

@@ -1,7 +1,5 @@
 package com.frmewtwo.bloom.ui.screens
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,7 +61,6 @@ import com.frmewtwo.bloom.ui.components.ExpressiveCard
 import com.frmewtwo.bloom.ui.components.SegmentedSectionLabel
 import com.frmewtwo.bloom.ui.components.SegmentedSettingRow
 import com.frmewtwo.bloom.ui.theme.BloomAnchors
-import com.frmewtwo.bloom.ui.theme.BloomMotion
 import com.frmewtwo.bloom.ui.theme.BloomShapeTokens
 import com.frmewtwo.bloom.ui.theme.BloomSpacing
 import com.frmewtwo.bloom.ui.theme.BloomTypeTokens
@@ -85,7 +82,6 @@ fun AppearanceScreen(
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberBloomHaptics()
-    val reducedMotion = rememberReducedMotion()
     var contrastSlider by remember(settings.contrastLevel) { mutableFloatStateOf(settings.contrastLevel) }
 
     val statusBarTop = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
@@ -135,7 +131,6 @@ fun AppearanceScreen(
                             themeId = id,
                             customSeedArgb = settings.customSeedArgb,
                             selected = settings.themeId == id,
-                            reducedMotion = reducedMotion,
                             onClick = {
                                 haptics.tick()
                                 onSelectTheme(id)
@@ -161,10 +156,9 @@ fun AppearanceScreen(
                                 .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color(argb))
-                                .border(
-                                    width = if (selected) 2.dp else 0.5.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Black.copy(alpha = 0.16f),
-                                    shape = CircleShape,
+                                .then(
+                                    if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                    else Modifier
                                 )
                                 .clickable {
                                     haptics.tick()
@@ -413,22 +407,15 @@ private fun ThemePreviewTile(
     themeId: BloomThemeId,
     customSeedArgb: Long,
     selected: Boolean,
-    reducedMotion: Boolean,
     onClick: () -> Unit,
 ) {
-    val border by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else LocalBloomSemanticColors.current.subtleBorder,
-        animationSpec = BloomMotion.colorSpec(reducedMotion),
-        label = "theme_border_${themeId.name}",
-    )
     val c1 = if (themeId == BloomThemeId.CUSTOM) Color(customSeedArgb) else Color(themeId.seedArgb)
     val c2 = Color(themeId.secondarySwatchArgb)
     val c3 = Color(themeId.tertiarySwatchArgb)
 
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(if (selected) 1.5.dp else 0.5.dp, border),
         modifier = Modifier
             .width(132.dp)
             .clip(RoundedCornerShape(20.dp))

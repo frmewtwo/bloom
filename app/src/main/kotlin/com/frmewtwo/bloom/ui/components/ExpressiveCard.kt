@@ -1,6 +1,5 @@
 package com.frmewtwo.bloom.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,10 +18,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.frmewtwo.bloom.ui.theme.BloomShapeTokens
 import com.frmewtwo.bloom.ui.theme.BloomSpacing
-import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
 
 /**
  * Softly elevated botanical surface with delicate tonal border and optional subtle corner ambient glow.
@@ -33,7 +30,6 @@ fun ExpressiveCard(
     shape: Shape = BloomShapeTokens.StandardCard,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    borderColor: Color = LocalBloomSemanticColors.current.subtleBorder,
     contentPadding: Dp = BloomSpacing.CardPadding,
     ambientTint: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -42,7 +38,6 @@ fun ExpressiveCard(
         color = containerColor,
         contentColor = contentColor,
         shape = shape,
-        border = BorderStroke(0.5.dp, borderColor),
         modifier = modifier.fillMaxWidth(),
     ) {
         val innerModifier = if (ambientTint != null && ambientTint.alpha > 0f) {

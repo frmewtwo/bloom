@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -268,7 +267,6 @@ private fun WelcomeStep(reducedMotion: Boolean) {
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
         shape = BloomShapeTokens.FeatureCard,
-        border = BorderStroke(0.5.dp, sem.subtleBorder),
         modifier = Modifier.size(120.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -418,7 +416,6 @@ private fun SetupStep(
         if (isXiaomiDevice) {
             ExpressiveCard(
                 containerColor = sem.warningContainer.copy(alpha = 0.45f),
-                borderColor = sem.warning.copy(alpha = 0.35f),
                 contentPadding = BloomSpacing.md,
             ) {
                 Row(
@@ -459,10 +456,9 @@ private fun PermissionRow(
 ) {
     val sem = LocalBloomSemanticColors.current
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (granted) sem.connectedContainer else MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = BloomShapeTokens.StandardCard,
-        border = BorderStroke(0.5.dp, if (granted) sem.connected.copy(alpha = 0.4f) else sem.subtleBorder),
         modifier = Modifier
             .fillMaxWidth()
             .clip(BloomShapeTokens.StandardCard)
@@ -511,7 +507,6 @@ private fun ReadyStep(
     Surface(
         color = sem.connectedContainer.copy(alpha = 0.65f),
         shape = CircleShape,
-        border = BorderStroke(0.5.dp, sem.connected.copy(alpha = 0.35f)),
         modifier = Modifier.size(104.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {

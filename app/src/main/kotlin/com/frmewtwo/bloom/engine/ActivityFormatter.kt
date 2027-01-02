@@ -6,7 +6,7 @@ import com.frmewtwo.bloom.discord.ActivityVerb
 import com.frmewtwo.bloom.discord.PresencePayload
 
 /**
- * Pure Kotlin PreMiD-inspired formatting, live-stream detection, anime/TV episode cleanup,
+ * Pure Kotlin presence formatting, live-stream detection, anime/TV episode cleanup,
  * privacy masking, priority ordering, and local activity stats aggregation.
  */
 object ActivityFormatter {

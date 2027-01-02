@@ -18,6 +18,7 @@ enum class BloomTab {
 sealed interface BloomRoute {
     data class Tab(val tab: BloomTab) : BloomRoute
     data object Appearance : BloomRoute
+    data object StreamingIdentity : BloomRoute
     data object CustomStudio : BloomRoute
     data object AdvancedDiagnostics : BloomRoute
 }

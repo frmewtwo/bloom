@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.frmewtwo.bloom.data.prefs.RpcMode
+import com.frmewtwo.bloom.data.prefs.SpoofTarget
 import com.frmewtwo.bloom.engine.ActiveRpcState
 import com.frmewtwo.bloom.ui.animation.rememberArtworkAccentColor
 import com.frmewtwo.bloom.ui.theme.BloomMotion
@@ -141,7 +142,13 @@ fun ActivityPreviewCard(
                     shape = CircleShape,
                 ) {
                     Text(
-                        text = if (!state.isPlaybackActive && state.mode == RpcMode.MEDIA) "Paused" else state.verb.label,
+                        text = when {
+                            state.streamingIdentity != SpoofTarget.NONE && state.subtitle == "Browsing catalog" -> "Browsing"
+                            state.streamingIdentity != SpoofTarget.NONE && state.subtitle == "Buffering" -> "Buffering"
+                            state.streamingIdentity != SpoofTarget.NONE && state.subtitle == "Privacy mode" -> state.verb.label
+                            !state.isPlaybackActive && state.mode == RpcMode.MEDIA -> "Paused"
+                            else -> state.verb.label
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )

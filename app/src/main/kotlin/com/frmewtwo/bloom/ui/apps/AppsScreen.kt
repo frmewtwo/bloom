@@ -4,7 +4,6 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -68,7 +67,6 @@ import com.frmewtwo.bloom.discord.StatusDisplayMode
 import com.frmewtwo.bloom.engine.Categorizer
 import com.frmewtwo.bloom.ui.components.BloomHeader
 import com.frmewtwo.bloom.ui.components.SegmentedSectionLabel
-import com.frmewtwo.bloom.ui.theme.BloomMotion
 import com.frmewtwo.bloom.ui.theme.BloomShapeTokens
 import com.frmewtwo.bloom.ui.theme.BloomSpacing
 import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
@@ -321,7 +319,6 @@ private fun AppRow(
         color = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = shape,
-        border = BorderStroke(0.5.dp, sem.subtleBorder),
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)

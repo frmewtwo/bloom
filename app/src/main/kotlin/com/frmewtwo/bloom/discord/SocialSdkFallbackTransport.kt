@@ -1,6 +1,8 @@
 package com.frmewtwo.bloom.discord
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -110,8 +112,41 @@ class SocialSdkFallbackTransport(
         }
     }
 
+    private val callbackHandler = Handler(Looper.getMainLooper())
+    private var callbackPumpRunning = false
+    private val callbackPump = object : Runnable {
+        override fun run() {
+            if (!callbackPumpRunning) return
+            if (!initialized && !isConnecting && !isOpen) {
+                callbackPumpRunning = false
+                return
+            }
+            DiscordBridge.nativeRunCallbacks()
+            refreshAuthFlows()
+            callbackHandler.postDelayed(this, 50L)
+        }
+    }
+
+    private fun startCallbackPump() {
+        if (!DiscordBridge.isLibraryLoaded) return
+        callbackHandler.post {
+            if (!callbackPumpRunning) {
+                callbackPumpRunning = true
+                callbackHandler.post(callbackPump)
+            }
+        }
+    }
+
+    private fun stopCallbackPump() {
+        callbackHandler.post {
+            callbackPumpRunning = false
+            callbackHandler.removeCallbacks(callbackPump)
+        }
+    }
+
     init {
         refreshAuthFlows()
+        if (tokenStore.hasToken()) startCallbackPump()
     }
 
     /**
@@ -182,7 +217,10 @@ class SocialSdkFallbackTransport(
             logEvent("exchanged PKCE token (form-urlencoded) and stored in Keystore")
             if (DiscordBridge.isLibraryLoaded) {
                 runCatching { DiscordBridge.nativeInitOAuthWithToken(appId, bundle.accessToken) }
-                    .onSuccess { ok -> initialized = ok }
+                    .onSuccess { ok ->
+                        initialized = ok
+                        if (ok) startCallbackPump()
+                    }
             }
         }.onFailure { t ->
             lastError = t.message ?: "Token exchange failed"
@@ -209,12 +247,14 @@ class SocialSdkFallbackTransport(
         } else {
             lastError = ""
             initialized = true
+            startCallbackPump()
         }
         notifyState()
         ok
     }
 
     suspend fun signOut(appId: Long): Boolean = withContext(Dispatchers.IO) {
+        stopCallbackPump()
         val token = tokenStore.load()?.accessToken.orEmpty()
         tokenStore.clear()
         hasPublishedActivity = false
@@ -231,9 +271,8 @@ class SocialSdkFallbackTransport(
         ok
     }
 
-    suspend fun pumpCallbacksAndSyncToken() = withContext(Dispatchers.IO) {
-        if (!DiscordBridge.isLibraryLoaded) return@withContext
-        runCatching { DiscordBridge.nativeRunCallbacks() }
+    suspend fun syncToken() = withContext(Dispatchers.IO) {
+        if (!DiscordBridge.isLibraryLoaded || !initialized) return@withContext
         val authState = runCatching { DiscordBridge.nativeGetAuthState() }.getOrDefault("signed_out")
         if (authState == "signed_in") {
             val access = runCatching { DiscordBridge.nativeGetAccessToken() }.getOrDefault("")
@@ -255,7 +294,10 @@ class SocialSdkFallbackTransport(
             lastError = "Discord Social SDK native library unavailable"
             return false
         }
-        if (initialized && currentAppId == appId && (isOpen || isConnecting)) return true
+        if (initialized && currentAppId == appId && (isOpen || isConnecting)) {
+            startCallbackPump()
+            return true
+        }
         val bundle = tokenStore.load() ?: run {
             lastError = "Connect Discord OAuth2 in Settings → Connection"
             return false
@@ -274,6 +316,7 @@ class SocialSdkFallbackTransport(
             initialized = true
             currentAppId = appId
             lastError = ""
+            startCallbackPump()
             logEvent("initialized OAuth2 session")
         } else {
             lastError = runCatching { DiscordBridge.nativeGetLastError() }.getOrDefault("SDK init failed")
@@ -288,11 +331,10 @@ class SocialSdkFallbackTransport(
                 notifyState()
                 return@withContext null
             }
-            // Wait up to 5s pumping RunCallbacks() until UpdateToken -> Connect() -> Ready/Connected
+            // Allow the main-thread pump up to five seconds to complete the connection.
             if (!isOpen) {
                 var waitedReady = 0
                 while (waitedReady < 50 && !isOpen) {
-                    runCatching { DiscordBridge.nativeRunCallbacks() }
                     val authState = runCatching { DiscordBridge.nativeGetAuthState() }.getOrDefault("")
                     if (authState == "error") {
                         lastError = runCatching { DiscordBridge.nativeGetLastError() }.getOrDefault("Auth error")
@@ -336,7 +378,6 @@ class SocialSdkFallbackTransport(
             // Wait briefly for callback delivery
             var waited = 0
             while (waited < 15 && DiscordBridge.nativeGetLastUpdateSeq() == prevSeq) {
-                DiscordBridge.nativeRunCallbacks()
                 delay(100L)
                 waited++
             }
@@ -375,6 +416,7 @@ class SocialSdkFallbackTransport(
         logEvent("clear reason=$reason disconnect=$disconnectAfterClear")
         val ok = runCatching {
             if (disconnectAfterClear) {
+                stopCallbackPump()
                 DiscordBridge.nativeShutdown(reason).also { initialized = false }
             } else {
                 DiscordBridge.nativePauseAndClear(reason)
@@ -392,6 +434,7 @@ class SocialSdkFallbackTransport(
     }
 
     override suspend fun close(reason: String) = withContext(Dispatchers.IO) {
+        stopCallbackPump()
         if (!DiscordBridge.isLibraryLoaded || !initialized) return@withContext
         runCatching { DiscordBridge.nativeShutdown(reason) }
         initialized = false

@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import com.discord.socialsdk.DiscordSocialSdkInit
 import com.frmewtwo.bloom.data.prefs.AppearanceMode
 import com.frmewtwo.bloom.data.prefs.BloomSettings
+import com.frmewtwo.bloom.discord.DiscordBridge
 import com.frmewtwo.bloom.ui.BloomRoot
 import com.frmewtwo.bloom.ui.theme.BloomTheme
 import kotlinx.coroutines.flow.first
@@ -31,7 +32,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        runCatching { DiscordSocialSdkInit.setEngineActivity(this) }
+        if (DiscordBridge.isLibraryLoaded) {
+            DiscordSocialSdkInit.setEngineActivity(this)
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -84,7 +87,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        runCatching { DiscordSocialSdkInit.setEngineActivity(this) }
+        if (DiscordBridge.isLibraryLoaded) {
+            DiscordSocialSdkInit.setEngineActivity(this)
+        }
     }
 
     private fun handleOAuthIntent(intent: Intent?, app: BloomApp) {

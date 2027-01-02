@@ -2,7 +2,6 @@ package com.frmewtwo.bloom.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -26,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.frmewtwo.bloom.ui.theme.BloomMotion
-import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
 import com.frmewtwo.bloom.ui.theme.rememberBloomHaptics
 import com.frmewtwo.bloom.ui.theme.rememberReducedMotion
 
@@ -52,12 +50,11 @@ fun <T> FloatingNavigationCapsule(
     val haptics = rememberBloomHaptics()
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = CircleShape,
-        tonalElevation = 6.dp,
-        shadowElevation = 10.dp,
-        border = BorderStroke(0.5.dp, LocalBloomSemanticColors.current.subtleBorder),
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(

@@ -82,6 +82,12 @@ data class CustomRpcConfig(
     val button2Url: String = "",
 )
 
+enum class SpoofTarget(val label: String, val appId: Long, val packageNames: Set<String>) {
+    NONE("Bloom", BuildConfig.DISCORD_APP_ID, emptySet()),
+    NETFLIX("Netflix", 926541425682829352L, setOf("com.netflix.mediaclient", "com.netflix.ninja")),
+    CRUNCHYROLL("Crunchyroll", 981509069309354054L, setOf("com.crunchyroll.crunchyroid")),
+}
+
 data class BloomSettings(
     val broadcasting: Boolean = false,
     // Default ON for Media RPC (YouTube/local cover art uploaded to bloom-api, expires after 24h)
@@ -103,7 +109,7 @@ data class BloomSettings(
     // Detection tuning
     val usagePollIntervalMs: Long = 1_000L,
     val launcherGraceHoldMs: Long = 2_000L,
-    // Global PreMiD / Kizzy formatting & privacy toggles
+    // Global presence formatting and privacy
     val defaultStatusDisplayMode: StatusDisplayMode = StatusDisplayMode.DETAILS,
     val showElapsedTimestamps: Boolean = true,
     val showMediaProgressBar: Boolean = true,
@@ -116,6 +122,12 @@ data class BloomSettings(
     val sourcePriorityOrder: String = "MEDIA,APPS,CUSTOM",
     val hasCompletedOnboarding: Boolean = false,
     val customRpc: CustomRpcConfig = CustomRpcConfig(),
+    val spoofTarget: SpoofTarget = SpoofTarget.NONE,
+    val spoofShowArtwork: Boolean = true,
+    val spoofShowBrowsing: Boolean = true,
+    val spoofShowPaused: Boolean = true,
+    val spoofShowTimestamps: Boolean = true,
+    val spoofPrivacyMode: Boolean = false,
 )
 
 class BloomPreferences(private val context: Context) {
@@ -131,6 +143,12 @@ class BloomPreferences(private val context: Context) {
         val ARTWORK_DYNAMIC_PALETTE = booleanPreferencesKey("artwork_dynamic_palette")
         val RPC_MODE = stringPreferencesKey("presence_mode")
         val TRANSPORT_MODE = stringPreferencesKey("transport_mode")
+        val SPOOF_TARGET = stringPreferencesKey("spoof_target")
+        val SPOOF_SHOW_ARTWORK = booleanPreferencesKey("spoof_show_artwork")
+        val SPOOF_SHOW_BROWSING = booleanPreferencesKey("spoof_show_browsing")
+        val SPOOF_SHOW_PAUSED = booleanPreferencesKey("spoof_show_paused")
+        val SPOOF_SHOW_TIMESTAMPS = booleanPreferencesKey("spoof_show_timestamps")
+        val SPOOF_PRIVACY_MODE = booleanPreferencesKey("spoof_privacy_mode")
         val DISCORD_APP_ID = longPreferencesKey("discord_app_id")
         val BLOOM_API_URL = stringPreferencesKey("bloom_api_url")
         val BLOOM_API_KEY = stringPreferencesKey("bloom_api_key")
@@ -217,6 +235,13 @@ class BloomPreferences(private val context: Context) {
             sourcePriorityOrder = prefs[Keys.SOURCE_PRIORITY_ORDER]?.takeIf { it.isNotBlank() }
                 ?: "MEDIA,APPS,CUSTOM",
             hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
+            spoofTarget = SpoofTarget.entries.firstOrNull { it.name == prefs[Keys.SPOOF_TARGET] }
+                ?: SpoofTarget.NONE,
+            spoofShowArtwork = prefs[Keys.SPOOF_SHOW_ARTWORK] ?: true,
+            spoofShowBrowsing = prefs[Keys.SPOOF_SHOW_BROWSING] ?: true,
+            spoofShowPaused = prefs[Keys.SPOOF_SHOW_PAUSED] ?: true,
+            spoofShowTimestamps = prefs[Keys.SPOOF_SHOW_TIMESTAMPS] ?: true,
+            spoofPrivacyMode = prefs[Keys.SPOOF_PRIVACY_MODE] ?: false,
             customRpc = CustomRpcConfig(
                 verb = ActivityVerb.fromLabel(prefs[Keys.CUSTOM_VERB] ?: "Playing"),
                 statusDisplayMode = StatusDisplayMode.fromSdkValue(
@@ -295,6 +320,30 @@ class BloomPreferences(private val context: Context) {
 
     suspend fun setRpcMode(mode: RpcMode) {
         context.dataStore.edit { it[Keys.RPC_MODE] = mode.name }
+    }
+
+    suspend fun setSpoofTarget(target: SpoofTarget) {
+        context.dataStore.edit { it[Keys.SPOOF_TARGET] = target.name }
+    }
+
+    suspend fun setSpoofShowArtwork(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SPOOF_SHOW_ARTWORK] = enabled }
+    }
+
+    suspend fun setSpoofShowBrowsing(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SPOOF_SHOW_BROWSING] = enabled }
+    }
+
+    suspend fun setSpoofShowPaused(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SPOOF_SHOW_PAUSED] = enabled }
+    }
+
+    suspend fun setSpoofShowTimestamps(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SPOOF_SHOW_TIMESTAMPS] = enabled }
+    }
+
+    suspend fun setSpoofPrivacyMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SPOOF_PRIVACY_MODE] = enabled }
     }
 
     suspend fun setDiscordAppId(appId: Long) {
