@@ -50,6 +50,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -61,6 +64,9 @@ import kotlinx.coroutines.withContext
  */
 class BloomService : Service() {
 
+    @Volatile private var appOverrides = emptyMap<String, com.frmewtwo.bloom.data.db.AppOverrideEntity>()
+    @Volatile private var activeMediaCandidate: MediaSessionCandidate? = null
+    @Volatile private var activeAppPackage: String? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private lateinit var app: BloomApp
@@ -137,23 +143,32 @@ class BloomService : Service() {
 
         app.discordTransport.setStateListener { syncDiagnostics() }
 
+        serviceScope.launch {
+            app.database.appOverrideDao().observeAll().collect { overrides ->
+                appOverrides = overrides.associateBy { it.packageName }
+            }
+        }
         settingsJob = serviceScope.launch {
             latestSettings = app.preferences.settings.first()
             app.discordTransport.transportMode = latestSettings.transportMode
             runCatching { app.database.artworkCacheDao().pruneExpired(System.currentTimeMillis()) }
             app.preferences.settings.collect { settings ->
+                val transportChanged = latestSettings.transportMode != settings.transportMode
+                if (transportChanged) dispatcher.clearKeepOpen("transport_changed", latestSettings.discordAppId)
                 latestSettings = settings
                 app.discordTransport.transportMode = settings.transportMode
             }
         }
 
         statusJob = serviceScope.launch {
-            while (isActive) {
-                if (latestSettings.transportMode != com.frmewtwo.bloom.data.prefs.TransportMode.AIDL_ONLY) {
-                    app.discordTransport.fallback.syncToken()
+            RpcCoordinator.state.map { it.mode != RpcMode.NONE && it.hasLiveActivity }.distinctUntilChanged().collectLatest { active ->
+                if (active) {
+                    while (isActive) {
+                        app.discordTransport.fallback.syncToken()
+                        syncDiagnostics()
+                        delay(500L)
+                    }
                 }
-                syncDiagnostics()
-                delay(500L)
             }
         }
     }
@@ -263,24 +278,22 @@ class BloomService : Service() {
                 val presentationChanged = settings.spoofPrivacyMode != previousSettings.spoofPrivacyMode ||
                     settings.privacyMode != previousSettings.privacyMode ||
                     settings.spoofShowArtwork != previousSettings.spoofShowArtwork ||
-                    settings.spoofShowTimestamps != previousSettings.spoofShowTimestamps ||
-                    settings.transportMode != previousSettings.transportMode
-                if (identity != previousSettings.spoofTarget || (identity != SpoofTarget.NONE && presentationChanged)) {
+                    settings.spoofShowTimestamps != previousSettings.spoofShowTimestamps
+                if (identity != previousSettings.spoofTarget || settings.privacyMode != previousSettings.privacyMode ||
+                    (identity != SpoofTarget.NONE && presentationChanged)
+                ) {
                     dispatcher.clearKeepOpen("streaming_settings_changed", settings.discordAppId)
                 }
                 previousSettings = settings
                 val events = synchronized(activeMediaLock) { activeMediaSnapshot } +
                     EngineBus.notificationMedia.value.values
-                val priorities = runCatching {
-                    app.database.appOverrideDao().observeAll().first()
-                        .associate { it.packageName to it.priority }
-                }.getOrDefault(emptyMap())
                 val rawWinner = arbitrator.selectWinner(
                     candidates = events.map { it.candidate },
                     nowElapsedMs = nowElapsed,
-                    packagePriorities = priorities,
+                    packagePriorities = appOverrides.mapValues { it.value.priority },
                 )
-                val showPaused = if (identity == SpoofTarget.NONE) settings.showPausedMedia else settings.spoofShowPaused
+                val mediaIdentity = rawWinner?.let { streamingIdentity(settings, it.packageName) } ?: SpoofTarget.NONE
+                val showPaused = if (mediaIdentity == SpoofTarget.NONE) settings.showPausedMedia else settings.spoofShowPaused
                 val pausedKey = rawWinner?.takeIf { it.playbackState == MediaPlaybackStates.STATE_PAUSED }?.key
                 if (pausedKey != pausedSessionKey) {
                     pausedSessionKey = pausedKey
@@ -299,10 +312,12 @@ class BloomService : Service() {
                     } else null
                 } else null
 
+                activeMediaCandidate = chosenEvent?.candidate
                 val payload = when {
                     chosenEvent != null ->
                         buildMediaPayload(settings, arbitrator, chosenEvent, generation, nowWall, nowElapsed)
-                    rawWinner == null && identity != SpoofTarget.NONE && settings.spoofShowBrowsing ->
+                    rawWinner == null && settings.spoofShowBrowsing &&
+                        (identity != SpoofTarget.NONE || appOverrides.values.any { it.streamingIdentity in listOf("NETFLIX", "CRUNCHYROLL") }) ->
                         buildBrowsingPayload(settings)
                     else -> null
                 }
@@ -508,6 +523,9 @@ class BloomService : Service() {
 
         try {
             var lastUsageQueryMs = 0L
+            var previousTransport = latestSettings.transportMode
+            var previousOverride: com.frmewtwo.bloom.data.db.AppOverrideEntity? = null
+            var previousPrivacy = latestSettings.privacyMode
             while (isActive) {
                 val now = SystemClock.elapsedRealtime()
                 val settings = latestSettings
@@ -531,8 +549,16 @@ class BloomService : Service() {
                     }
                 }
 
-                if (debounce.tick(now)) {
+                val appChanged = debounce.tick(now)
+                val currentOverride = debounce.committedPackage?.let(appOverrides::get)
+                val settingsChanged = settings.transportMode != previousTransport ||
+                    settings.privacyMode != previousPrivacy || currentOverride != previousOverride
+                previousTransport = settings.transportMode
+                previousPrivacy = settings.privacyMode
+                previousOverride = currentOverride
+                if (appChanged || settingsChanged) {
                     val pkg = debounce.committedPackage
+                    activeAppPackage = pkg
                     if (pkg != null) {
                         if (sessionPkg != pkg) {
                             sessionPkg = pkg
@@ -541,6 +567,8 @@ class BloomService : Service() {
                         val payload = buildAppPayload(settings, pkg, sessionStartSec, generation)
                         if (payload != null) {
                             dispatchIfActive(generation, RpcMode.APPS, payload)
+                        } else {
+                            dispatcher.clearKeepOpen("app_override_hidden", settings.discordAppId)
                         }
                     } else {
                         sessionPkg = ""
@@ -649,6 +677,7 @@ class BloomService : Service() {
         val c = settings.customRpc
         val (startSec, endSec) = when (c.timestampMode) {
             TimestampMode.ELAPSED -> defaultStartSec to 0L
+            TimestampMode.REMAINING -> 0L to c.customEndEpochSec
             TimestampMode.CUSTOM -> c.customStartEpochSec to c.customEndEpochSec
             TimestampMode.OFF -> 0L to 0L
         }
@@ -699,12 +728,13 @@ class BloomService : Service() {
         val privateMode = settings.privacyMode || (override?.privacyMode == true)
         val startSec = if (showTs) sessionStartSec else 0L
 
+        val battery = batteryLabel()
         val name = override?.customName?.takeIf { it.isNotBlank() }
-            ?.let { TemplateExpander.expand(it, app = appLabel) } ?: appLabel
+            ?.let { TemplateExpander.expand(it, app = appLabel, battery = battery) } ?: appLabel
         val title = override?.customTitle?.takeIf { it.isNotBlank() }
-            ?.let { TemplateExpander.expand(it, app = appLabel) } ?: appLabel
+            ?.let { TemplateExpander.expand(it, app = appLabel, battery = battery) } ?: appLabel
         val details = override?.customDetails?.takeIf { it.isNotBlank() }
-            ?.let { TemplateExpander.expand(it, app = appLabel) } ?: "On Android"
+            ?.let { TemplateExpander.expand(it, app = appLabel, battery = battery) } ?: "On Android"
 
         if (privateMode) {
             return ActivityFormatter.applyPrivacyMode(
@@ -732,6 +762,9 @@ class BloomService : Service() {
                     apiKey = settings.bloomApiKey,
                     onLateReady = { lateUrl ->
                         serviceScope.launch {
+                            if (latestSettings.privacyMode || activeAppPackage != pkg ||
+                                appOverrides[pkg]?.let { it.hidden || it.privacyMode || !it.showArtwork } == true
+                            ) return@launch
                             dispatchIfActive(
                                 generation,
                                 RpcMode.APPS,
@@ -741,6 +774,8 @@ class BloomService : Service() {
                                     largeImageUrl = lateUrl, largeText = appLabel,
                                     smallImageUrl = customSmall, smallText = if (customSmall.isNotEmpty()) appLabel else "",
                                     startEpochSec = startSec, sourcePackage = pkg, sourceLabel = appLabel,
+                                    button1 = appButton(override?.button1Label, override?.button1Url),
+                                    button2 = appButton(override?.button2Label, override?.button2Url),
                                 ),
                             )
                         }
@@ -756,7 +791,29 @@ class BloomService : Service() {
             smallImageUrl = if (showArt) customSmall else "",
             smallText = if (showArt && customSmall.isNotEmpty()) appLabel else "",
             startEpochSec = startSec, sourcePackage = pkg, sourceLabel = appLabel,
+            button1 = appButton(override?.button1Label, override?.button1Url),
+            button2 = appButton(override?.button2Label, override?.button2Url),
         )
+    }
+
+    private fun batteryLabel(): String =
+        getSystemService(android.os.BatteryManager::class.java)
+            ?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            ?.takeIf { it in 0..100 }?.let { "$it%" }.orEmpty()
+
+    private fun streamingIdentity(settings: BloomSettings, pkg: String): SpoofTarget {
+        if (settings.transportMode == com.frmewtwo.bloom.data.prefs.TransportMode.FALLBACK_ONLY) return SpoofTarget.NONE
+        val override = appOverrides[pkg]?.streamingIdentity
+        return SpoofTarget.entries.firstOrNull { it.name == override }
+            ?: settings.spoofTarget.takeIf { pkg in it.packageNames }
+            ?: SpoofTarget.NONE
+    }
+
+    private fun appButton(label: String?, url: String?): PresenceButton? {
+        if (label.isNullOrBlank() || url.isNullOrBlank()) return null
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+        if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null) return null
+        return PresenceValidator.sanitizeButton(PresenceButton(label, url))
     }
 
     private suspend fun buildBrowsingPayload(settings: BloomSettings): PresencePayload? {
@@ -766,8 +823,9 @@ class BloomService : Service() {
         } else if (AppDetector.hasUsageAccess(this)) {
             AppDetector.queryLatestForegroundPackage(this)
         } else null
-        val identity = settings.spoofTarget
-        val packageName = foregroundPackage?.takeIf { it in identity.packageNames } ?: return null
+        val packageName = foregroundPackage ?: return null
+        val identity = streamingIdentity(settings, packageName)
+        if (identity == SpoofTarget.NONE) return null
         val override = app.database.appOverrideDao().get(packageName)
         if (override?.hidden == true) return null
         val privateMode = settings.privacyMode || settings.spoofPrivacyMode || override?.privacyMode == true
@@ -800,7 +858,7 @@ class BloomService : Service() {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(c.packageName, 0)).toString()
         }.getOrDefault(c.packageName.substringAfterLast('.'))
 
-        val identity = settings.spoofTarget
+        val identity = streamingIdentity(settings, c.packageName)
         val spoofing = identity != SpoofTarget.NONE
         val identityId = identity.appId.takeIf { spoofing }
         val sourceLabel = if (spoofing) identity.label else appLabel
@@ -826,8 +884,20 @@ class BloomService : Service() {
         } else ActivityFormatter.resolvePlaybackStatusLabel(isLive = isLive, isPlaying = isPlaying)
         val formattedTitle = ActivityFormatter.formatEpisodeTitle(c.title)
 
+        val episodeMatch = Regex("""(?i)\bS(\d+)\s*E(\d+)\b""").find(c.title)
+        val durationSeconds = c.durationMs / 1000L
+        val duration = if (durationSeconds > 0L) {
+            "${durationSeconds / 60L}:${(durationSeconds % 60L).toString().padStart(2, '0')}"
+        } else ""
+        val battery = batteryLabel()
+        fun expand(template: String) = TemplateExpander.expand(
+            template, appLabel, formattedTitle, c.artist, c.album,
+            battery = battery, playback = statusText, season = episodeMatch?.groupValues?.get(1).orEmpty(),
+            episode = episodeMatch?.groupValues?.get(2).orEmpty(), duration = duration,
+        )
+
         val name = if (spoofing) identity.label else override?.customName?.takeIf { it.isNotBlank() }
-            ?.let { TemplateExpander.expand(it, appLabel, formattedTitle, c.artist, c.album) } ?: appLabel
+            ?.let { expand(it) } ?: appLabel
 
         if (privateMode) {
             return ActivityFormatter.applyPrivacyMode(
@@ -845,15 +915,18 @@ class BloomService : Service() {
         }
 
         val rawTs = arbitrator.computeTimestamps(c, nowWallMs, nowElapsedMs)
-        val startSec = if (showTs) {
+        val startSec = if (showTs && settings.mediaTimestampMode != TimestampMode.REMAINING && settings.mediaTimestampMode != TimestampMode.OFF) {
             rawTs?.startEpochSec ?: if (isLive && isPlaying) nowWallMs / 1000L else 0L
         } else 0L
-        val endSec = if (!isLive && settings.showMediaProgressBar && showTs) rawTs?.endEpochSec ?: 0L else 0L
+        val endSec = if (!isLive && showTs &&
+            (settings.mediaTimestampMode == TimestampMode.REMAINING ||
+                (settings.mediaTimestampMode == null && settings.showMediaProgressBar))
+        ) rawTs?.endEpochSec ?: 0L else 0L
 
         val details = override?.customTitle?.takeIf { it.isNotBlank() }
-            ?.let { TemplateExpander.expand(it, appLabel, formattedTitle, c.artist, c.album) } ?: formattedTitle
+            ?.let { expand(it) } ?: formattedTitle
         val state = if (spoofing && !isPlaying) statusText else override?.customDetails?.takeIf { it.isNotBlank() }
-            ?.let { TemplateExpander.expand(it, appLabel, formattedTitle, c.artist, c.album) }
+            ?.let { expand(it) }
             ?: c.artist.ifBlank { c.album.ifBlank { sourceLabel } }
 
         val customLarge = PresenceValidator.sanitizeImageUrl(override?.largeImageOverride)
@@ -889,7 +962,12 @@ class BloomService : Service() {
                         onLateReady = { lateUrl ->
                             serviceScope.launch {
                                 // The media loop applies current identity and privacy settings to cached artwork.
-                                if (spoofing || latestSettings.spoofTarget != SpoofTarget.NONE) return@launch
+                                val active = activeMediaCandidate
+                                if (latestSettings.privacyMode || active == null || active.key != c.key || active.title != c.title ||
+                                    active.artist != c.artist || active.playbackState != c.playbackState ||
+                                    spoofing || streamingIdentity(latestSettings, c.packageName) != SpoofTarget.NONE ||
+                                    appOverrides[c.packageName]?.let { it.hidden || it.privacyMode || !it.showArtwork } == true
+                                ) return@launch
                                 dispatchIfActive(
                                     generation,
                                     RpcMode.MEDIA,
@@ -900,6 +978,8 @@ class BloomService : Service() {
                                         smallImageUrl = if (lateUrl != appIconSmall) appIconSmall else "",
                                         smallText = smallBadgeText, startEpochSec = startSec, endEpochSec = endSec,
                                         sourcePackage = c.packageName, sourceLabel = appLabel,
+                                        button1 = appButton(override?.button1Label, override?.button1Url),
+                                        button2 = appButton(override?.button2Label, override?.button2Url),
                                     ),
                                     isPlaybackActive = isPlaying,
                                 )
@@ -918,6 +998,8 @@ class BloomService : Service() {
             smallText = if (spoofing) "" else smallBadgeText, startEpochSec = startSec, endEpochSec = endSec,
             sourcePackage = c.packageName, sourceLabel = sourceLabel,
             applicationIdOverride = identityId,
+            button1 = appButton(override?.button1Label, override?.button1Url),
+            button2 = appButton(override?.button2Label, override?.button2Url),
         )
     }
 
@@ -1103,9 +1185,8 @@ class BloomService : Service() {
         settingsJob?.cancel()
         statusJob?.cancel()
         unregisterMediaSessions()
-        // Final guaranteed clear awaiting ACK before unbinding
-        kotlinx.coroutines.runBlocking {
-            runCatching {
+        CoroutineScope(Dispatchers.IO).launch {
+            kotlinx.coroutines.withTimeoutOrNull(2_500L) {
                 dispatcher.pauseAndClear(
                     reason = "service_destroy",
                     disconnectAfterClear = true,

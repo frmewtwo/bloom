@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -82,7 +84,7 @@ fun StreamingIdentityScreen(
         contentPadding = PaddingValues(
             start = BloomSpacing.lg,
             end = BloomSpacing.lg,
-            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BloomSpacing.sm,
+            top = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding() + BloomSpacing.sm,
             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + BloomSpacing.lg,
         ),
         verticalArrangement = Arrangement.spacedBy(BloomSpacing.md),

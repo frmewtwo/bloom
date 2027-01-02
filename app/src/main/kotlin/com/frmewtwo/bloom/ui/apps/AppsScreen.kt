@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.frmewtwo.bloom.brand.BloomPresence
+import com.frmewtwo.bloom.data.prefs.SpoofTarget
 import com.frmewtwo.bloom.data.db.AppOverrideEntity
 import com.frmewtwo.bloom.discord.ActivityVerb
 import com.frmewtwo.bloom.discord.StatusDisplayMode
@@ -402,6 +403,12 @@ private fun AppOverrideBottomSheet(
     var largeImg by remember { mutableStateOf(existing?.largeImageOverride.orEmpty()) }
     var smallImg by remember { mutableStateOf(existing?.smallImageOverride.orEmpty()) }
 
+    var button1Label by remember { mutableStateOf(existing?.button1Label.orEmpty()) }
+    var button1Url by remember { mutableStateOf(existing?.button1Url.orEmpty()) }
+    var button2Label by remember { mutableStateOf(existing?.button2Label.orEmpty()) }
+    var button2Url by remember { mutableStateOf(existing?.button2Url.orEmpty()) }
+    var identity by remember { mutableStateOf(existing?.streamingIdentity) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -418,7 +425,7 @@ private fun AppOverrideBottomSheet(
         ) {
             Text(app.label, style = MaterialTheme.typography.headlineSmall)
             Text(
-                text = "Templates: {app}, {title}, {artist}, {album}",
+                text = "Templates: {app}, {title}, {artist}, {album}, {battery}, {playback}, {season}, {episode}, {duration}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -508,9 +515,22 @@ private fun AppOverrideBottomSheet(
             OutlinedTextField(value = customName, onValueChange = { customName = it.take(128) }, label = { Text("Custom Name") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = customTitle, onValueChange = { customTitle = it.take(128) }, label = { Text("Custom Details / Title") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = customDetails, onValueChange = { customDetails = it.take(128) }, label = { Text("Custom State / Subtitle") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = largeImg, onValueChange = { largeImg = it.take(128) }, label = { Text("Large Image URL (≤128 https://)") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = smallImg, onValueChange = { smallImg = it.take(128) }, label = { Text("Small Image URL (≤128 https://)") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = largeImg, onValueChange = { largeImg = it.take(300) }, label = { Text("Large Image URL (≤300)") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = smallImg, onValueChange = { smallImg = it.take(300) }, label = { Text("Small Image URL (≤300)") }, singleLine = true, shape = BloomShapeTokens.SmallControl, modifier = Modifier.fillMaxWidth())
 
+            Text("Streaming Identity")
+            listOf(null, SpoofTarget.NONE.name, SpoofTarget.NETFLIX.name, SpoofTarget.CRUNCHYROLL.name).forEach { target ->
+                FilterChip(
+                    selected = identity == target,
+                    onClick = { identity = target },
+                    label = { Text(SpoofTarget.entries.firstOrNull { it.name == target && it != SpoofTarget.NONE }?.label
+                        ?: if (target == null) "Follow global setting" else "Off") },
+                )
+            }
+            OutlinedTextField(button1Label, { button1Label = it.take(32) }, label = { Text("Button 1 label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(button1Url, { button1Url = it.take(512) }, label = { Text("Button 1 HTTPS URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(button2Label, { button2Label = it.take(32) }, label = { Text("Button 2 label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(button2Url, { button2Url = it.take(512) }, label = { Text("Button 2 HTTPS URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Button(
                 onClick = {
                     onSave(
@@ -528,6 +548,11 @@ private fun AppOverrideBottomSheet(
                             showArtwork = showArtwork,
                             showTimestamps = showTimestamps,
                             priority = priority,
+                            streamingIdentity = identity,
+                            button1Label = button1Label.trim().takeIf { it.isNotEmpty() },
+                            button1Url = button1Url.trim().takeIf { it.startsWith("https://") },
+                            button2Label = button2Label.trim().takeIf { it.isNotEmpty() },
+                            button2Url = button2Url.trim().takeIf { it.startsWith("https://") },
                         ),
                     )
                 },

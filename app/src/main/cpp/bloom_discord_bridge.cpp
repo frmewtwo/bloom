@@ -10,7 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
+#include <optional>
 
 #define LOG_TAG "BloomBridge"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -52,7 +52,7 @@ std::atomic<bool> g_has_pending_token_exchange{false};
 std::string g_pending_update_token;
 std::atomic<int> g_pending_update_token_type{0};
 std::atomic<bool> g_has_pending_token_update{false};
-std::atomic<bool> g_has_pending_connect{false};
+std::optional<discordpp::Activity> g_pending_activity;
 
 discordpp::Activity g_last_activity;
 bool g_has_last_activity = false;
@@ -90,7 +90,7 @@ bool is_valid_http_url(const std::string& url, size_t max_len) {
 }
 
 bool is_valid_https_image_url(const std::string& url) {
-    return url.size() <= 128 && url.rfind("https://", 0) == 0;
+    return url.size() <= 300 && (url.rfind("https://", 0) == 0 || url.rfind("mp:external/", 0) == 0);
 }
 
 const char* error_type_name(discordpp::ErrorType type) {
@@ -129,6 +129,11 @@ void record_rpc_result(const discordpp::ClientResult& result) {
             g_last_error.clear();
         } else {
             g_last_error = formatted;
+            if (result.ErrorCode() == 401) {
+                g_auth_state = "invalid_token";
+                g_oauth_authenticated.store(false);
+                g_access_token.clear();
+            }
         }
     }
     g_last_result_error_type.store(static_cast<int>(result.Type()));
@@ -139,6 +144,21 @@ void record_rpc_result(const discordpp::ClientResult& result) {
     }
 }
 
+void publish_activity(const discordpp::Activity& activity) {
+    const auto generation = g_generation.load();
+    g_client->SetOnlineStatus(discordpp::StatusType::Online, [](discordpp::ClientResult result) {
+        if (!result.Successful()) LOGW("SetOnlineStatus failed: %d", result.ErrorCode());
+    });
+    g_client->UpdateRichPresence(activity, [activity, generation](discordpp::ClientResult result) {
+        if (generation != g_generation.load()) return;
+        if (result.Successful()) {
+            g_last_activity = activity;
+            g_has_last_activity = true;
+        }
+        record_rpc_result(result);
+    });
+}
+
 void attach_status_callback(discordpp::Client& client) {
     client.SetStatusChangedCallback(
         [](discordpp::Client::Status status, discordpp::Client::Error error, int32_t errorDetail) {
@@ -146,6 +166,11 @@ void attach_status_callback(discordpp::Client& client) {
             g_status.store(status_int);
             {
                 std::lock_guard<std::mutex> lock(g_state_mutex);
+                if (errorDetail == 4004 || errorDetail == 401) {
+                    g_auth_state = "invalid_token";
+                    g_oauth_authenticated.store(false);
+                    g_access_token.clear();
+                }
                 if (error != discordpp::Client::Error::None) {
                     g_last_error = "status_error=" + std::to_string(static_cast<int>(error)) +
                                    " detail=" + std::to_string(errorDetail);
@@ -154,17 +179,14 @@ void attach_status_callback(discordpp::Client& client) {
                     g_last_error.clear();
                 }
             }
+            if (status == discordpp::Client::Status::Ready && g_pending_activity &&
+                g_client && !g_paused.load() && !g_shutting_down.load()) {
+                auto activity = std::move(*g_pending_activity);
+                g_pending_activity.reset();
+                publish_activity(activity);
+            }
             LOGI("Discord SDK status=%d error=%d", status_int, static_cast<int>(error));
         });
-}
-
-void flush_callbacks_locked(int count, int delay_ms) {
-    for (int i = 0; i < count; ++i) {
-        discordpp::RunCallbacks();
-        if (i + 1 < count) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
-        }
-    }
 }
 
 void process_pending_oauth_steps_locked() {
@@ -248,15 +270,12 @@ void process_pending_oauth_steps_locked() {
                 if (upd_result.Successful()) {
                     g_oauth_authenticated.store(true);
                     g_status.store(static_cast<int>(discordpp::Client::Status::Connecting));
+                    if (g_client && !g_shutting_down.load()) g_client->Connect();
                 }
                 g_auth_seq.fetch_add(1);
             });
-        g_client->Connect();
     }
 
-    if (g_has_pending_connect.exchange(false)) {
-        g_client->Connect();
-    }
 }
 
 discordpp::Activity build_activity(
@@ -308,8 +327,8 @@ discordpp::Activity build_activity(
 
     if (start_epoch_sec > 0 || end_epoch_sec > 0) {
         discordpp::ActivityTimestamps timestamps;
-        if (start_epoch_sec > 0) timestamps.SetStart(static_cast<uint64_t>(start_epoch_sec));
-        if (end_epoch_sec > 0) timestamps.SetEnd(static_cast<uint64_t>(end_epoch_sec));
+        if (start_epoch_sec > 0) timestamps.SetStart(static_cast<uint64_t>(start_epoch_sec) * 1000ULL);
+        if (end_epoch_sec > 0) timestamps.SetEnd(static_cast<uint64_t>(end_epoch_sec) * 1000ULL);
         activity.SetTimestamps(timestamps);
     }
 
@@ -333,7 +352,7 @@ void ensure_client_locked(uint64_t app_id) {
     if (g_client && g_app_id.load() == app_id) return;
     if (g_client) {
         g_client->ClearRichPresence();
-        flush_callbacks_locked(6, 30);
+        discordpp::RunCallbacks();
         if (g_oauth_authenticated.load()) {
             g_client->Disconnect();
             g_oauth_authenticated.store(false);
@@ -343,6 +362,8 @@ void ensure_client_locked(uint64_t app_id) {
     }
     g_shutting_down.store(false);
     g_app_id.store(app_id);
+    g_pending_activity.reset();
+    g_status.store(static_cast<int>(discordpp::Client::Status::Disconnected));
     g_client = std::make_shared<discordpp::Client>();
     g_client->SetApplicationId(app_id);
     attach_status_callback(*g_client);
@@ -381,7 +402,7 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeInitOAuthWithToken(
                 std::lock_guard<std::mutex> slock(g_state_mutex);
                 g_last_result_text = formatted;
                 if (!result.Successful()) {
-                    g_auth_state = "error";
+                    g_auth_state = result.ErrorCode() == 401 ? "invalid_token" : "error";
                     g_last_error = formatted;
                 } else {
                     g_auth_state = "signed_in";
@@ -390,10 +411,9 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeInitOAuthWithToken(
             }
             if (result.Successful()) {
                 g_oauth_authenticated.store(true);
-                g_has_pending_connect.store(true);
+                if (g_client && !g_shutting_down.load()) g_client->Connect();
             } else {
                 g_oauth_authenticated.store(false);
-                g_has_pending_connect.store(false);
                 g_status.store(static_cast<int>(discordpp::Client::Status::Disconnected));
             }
             g_auth_seq.fetch_add(1);
@@ -519,13 +539,14 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeSignOut(
     g_paused.store(true);
     g_generation.fetch_add(1);
     std::lock_guard<std::mutex> lock(g_sdk_mutex);
+    g_pending_activity.reset();
     if (g_client && !token.empty()) {
         g_client->RevokeToken(static_cast<uint64_t>(appId), token, [](discordpp::ClientResult) {});
-        flush_callbacks_locked(4, 25);
+        discordpp::RunCallbacks();
     }
     if (g_client) {
         g_client->ClearRichPresence();
-        flush_callbacks_locked(10, 30);
+        discordpp::RunCallbacks();
         if (g_oauth_authenticated.load()) g_client->Disconnect();
         g_client.reset();
     }
@@ -549,6 +570,7 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeBeginGeneration(JNIEnv*, job
     g_paused.store(false);
     std::lock_guard<std::mutex> lock(g_sdk_mutex);
     g_has_last_activity = false;
+    g_pending_activity.reset();
     return static_cast<jlong>(next_gen);
 }
 
@@ -559,10 +581,11 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativePauseAndClear(
     g_paused.store(true);
     g_generation.fetch_add(1);
     std::lock_guard<std::mutex> lock(g_sdk_mutex);
+    g_pending_activity.reset();
     if (g_client) {
         g_client->ClearRichPresence();
         g_has_last_activity = false;
-        flush_callbacks_locked(6, 30);
+        discordpp::RunCallbacks();
     }
     return JNI_TRUE;
 }
@@ -575,10 +598,11 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeShutdown(
     g_paused.store(true);
     g_generation.fetch_add(1);
     std::lock_guard<std::mutex> lock(g_sdk_mutex);
+    g_pending_activity.reset();
     if (g_client) {
         g_client->ClearRichPresence();
         g_has_last_activity = false;
-        flush_callbacks_locked(15, 30);
+        discordpp::RunCallbacks();
         if (g_oauth_authenticated.load()) {
             g_client->Disconnect();
             g_oauth_authenticated.store(false);
@@ -621,14 +645,11 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeUpdatePresence(
     if (g_has_last_activity && g_last_activity.Equals(activity)) {
         return 1;
     }
-    g_last_activity = activity;
-    g_has_last_activity = true;
-    g_client->SetOnlineStatus(discordpp::StatusType::Online, [](discordpp::ClientResult result) {
-        if (!result.Successful()) LOGW("SetOnlineStatus failed: %d", result.ErrorCode());
-    });
-    g_client->UpdateRichPresence(activity, [](discordpp::ClientResult result) {
-        record_rpc_result(result);
-    });
+    if (g_status.load() != static_cast<int>(discordpp::Client::Status::Ready)) {
+        g_pending_activity = activity;
+        return 0;
+    }
+    publish_activity(activity);
     return 0;
 }
 

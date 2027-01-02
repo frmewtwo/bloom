@@ -139,98 +139,16 @@ fun HomeScreen(
             )
         }
 
-        // Quick Profiles: one-tap switching across Media / Apps / Custom / Privacy / Paused
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Quick Profiles",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                val scheme = MaterialTheme.colorScheme
-                val profileColors = FilterChipDefaults.filterChipColors(
-                    containerColor = scheme.surfaceContainer,
-                    selectedContainerColor = scheme.secondaryContainer,
-                    selectedLabelColor = scheme.onSecondaryContainer,
-                    selectedLeadingIconColor = scheme.onSecondaryContainer,
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item {
-                        FilterChip(
-                            selected = state.mode == RpcMode.MEDIA && !privacyMode,
-                            onClick = {
-                                haptics.tick()
-                                onTogglePrivacyMode(false)
-                                onSelectMode(RpcMode.MEDIA)
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Media") },
-                            shape = CircleShape,
-                            colors = profileColors,
-                            border = null,
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = state.mode == RpcMode.APPS && !privacyMode,
-                            onClick = {
-                                haptics.tick()
-                                onTogglePrivacyMode(false)
-                                onSelectMode(RpcMode.APPS)
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.SportsEsports, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Apps") },
-                            shape = CircleShape,
-                            colors = profileColors,
-                            border = null,
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = state.mode == RpcMode.CUSTOM && !privacyMode,
-                            onClick = {
-                                haptics.tick()
-                                onTogglePrivacyMode(false)
-                                onSelectMode(RpcMode.CUSTOM)
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Custom") },
-                            shape = CircleShape,
-                            colors = profileColors,
-                            border = null,
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = privacyMode,
-                            onClick = {
-                                haptics.tick()
-                                onTogglePrivacyMode(!privacyMode)
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.PrivacyTip, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Privacy") },
-                            shape = CircleShape,
-                            colors = profileColors,
-                            border = null,
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = state.mode == RpcMode.NONE,
-                            onClick = {
-                                haptics.tick()
-                                onStopAll()
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.PauseCircle, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Paused") },
-                            shape = CircleShape,
-                            colors = profileColors,
-                            border = null,
-                        )
-                    }
-                }
-            }
+            FilterChip(
+                selected = privacyMode,
+                onClick = { onTogglePrivacyMode(!privacyMode) },
+                label = { Text("Privacy mode") },
+                border = null,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+            )
         }
 
         // Detection Mode: Connected expressive 3-way selector (Media / Apps / Custom — NO Auto)

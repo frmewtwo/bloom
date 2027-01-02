@@ -127,6 +127,9 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var updatesOpen by remember { mutableStateOf(false) }
+    if (updatesOpen) ReleaseUpdateDialog(onDismiss = { updatesOpen = false })
+
     val haptics = rememberBloomHaptics()
     val reducedMotion = rememberReducedMotion()
     val sem = LocalBloomSemanticColors.current
@@ -455,12 +458,27 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        ToggleRow("Elapsed timestamps", "Shows active session timer", settings.showElapsedTimestamps, onSetShowElapsed)
-                        ToggleRow("Media progress bar", "Sends end timestamp (live streams stay start-only)", settings.showMediaProgressBar, onSetShowProgressBar)
+                        Text("Media timestamps", style = MaterialTheme.typography.titleSmall)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf(
+                                com.frmewtwo.bloom.data.prefs.TimestampMode.ELAPSED,
+                                com.frmewtwo.bloom.data.prefs.TimestampMode.REMAINING,
+                                com.frmewtwo.bloom.data.prefs.TimestampMode.OFF,
+                            )) { mode ->
+                                FilterChip(
+                                    selected = (settings.mediaTimestampMode ?: when {
+                                        !settings.showElapsedTimestamps -> com.frmewtwo.bloom.data.prefs.TimestampMode.OFF
+                                        else -> com.frmewtwo.bloom.data.prefs.TimestampMode.ELAPSED
+                                    }) == mode,
+                                    onClick = { scope.launch { preferences.setMediaTimestampMode(mode) } },
+                                    label = { Text(mode.label) },
+                                )
+                            }
+                        }
                         ToggleRow("App badge on media", "Player icon as small_image", settings.showAppBadgeOnMedia, onSetShowAppBadgeOnMedia)
                         ToggleRow("Show paused media", "Keep visible briefly before clearing", settings.showPausedMedia, onSetShowPausedMedia)
                         ToggleRow("Pause on screen off", "Clears app presence while locked", settings.pauseOnScreenOff, onSetPauseOnScreenOff)
-                        Text("Activity Priority (Quick Settings tile)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Quick Settings Tile Default", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         priorityOrder.forEachIndexed { idx, mode ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -502,7 +520,6 @@ fun SettingsScreen(
         // 3. Advanced & Diagnostics (dedicated sub-screen)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(BloomSpacing.SegmentedGap)) {
-                SegmentedSectionLabel("Advanced & Diagnostics")
                 SegmentedSettingRow(
                     index = 0,
                     count = 1,
@@ -562,26 +579,10 @@ fun SettingsScreen(
                 SegmentedSettingRow(
                     index = 2,
                     count = 5,
-                    title = "Releases & updates",
-                    subtitle = "Check for newer APKs on GitHub",
+                    title = "Check for updates",
+                    subtitle = "Compare this version with the latest GitHub release",
                     icon = Icons.Rounded.NewReleases,
-                    iconTint = sem.connected,
-                    iconContainer = sem.connectedContainer,
-                    trailing = {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "Open releases page",
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/frmewtwo/bloom/releases")))
-                        }.onFailure {
-                            Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
-                        }
-                    },
+                    onClick = { updatesOpen = true },
                 )
                 SegmentedSettingRow(
                     index = 3,
@@ -641,4 +642,102 @@ private fun ToggleRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+private const val ReleasePage = "https://github.com/frmewtwo/bloom/releases"
+private val releaseHttpClient by lazy { okhttp3.OkHttpClient() }
+
+@Composable
+private fun ReleaseUpdateDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var request by remember { mutableStateOf(0) }
+    var status by remember { mutableStateOf("Checking GitHub…") }
+    var releaseUrl by remember { mutableStateOf(ReleasePage) }
+    var apkUrl by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+
+    androidx.compose.runtime.LaunchedEffect(request) {
+        loading = true
+        status = "Checking GitHub…"
+        val cached = context.getSharedPreferences("release_check", android.content.Context.MODE_PRIVATE)
+        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val cacheAge = System.currentTimeMillis() - cached.getLong("checked", 0L)
+                val stored = cached.getString("release", null)
+                val raw = if (request == 0 && stored != null && cacheAge in 0 until 86_400_000L) stored else {
+                    val query = okhttp3.Request.Builder()
+                        .url("https://api.github.com/repos/frmewtwo/bloom/releases/latest")
+                        .header("Accept", "application/vnd.github+json")
+                        .build()
+                    releaseHttpClient.newCall(query).execute().use { response ->
+                        check(response.isSuccessful) { "GitHub returned HTTP ${response.code}" }
+                        response.body?.string() ?: error("Empty release response")
+                    }.also {
+                        org.json.JSONObject(it)
+                        cached.edit().putString("release", it).putLong("checked", System.currentTimeMillis()).apply()
+                    }
+                }
+                org.json.JSONObject(raw)
+            }
+        }
+        result.onSuccess { release ->
+            val tag = release.optString("tag_name")
+            val comparison = compareReleaseVersion(tag, BuildConfig.VERSION_NAME)
+            val headline = when {
+                comparison == null -> "Latest release $tag"
+                comparison > 0 -> "Update available · $tag"
+                else -> "You’re up to date · $tag"
+            }
+            val notes = release.optString("body").lineSequence().filter { it.isNotBlank() }
+                .take(5).joinToString("\n").take(480)
+            status = listOf(headline, notes).filter { it.isNotBlank() }.joinToString("\n\n")
+            releaseUrl = release.optString("html_url").takeIf { it.startsWith("$ReleasePage/tag/") } ?: ReleasePage
+            val assets = release.optJSONArray("assets")
+            apkUrl = (0 until (assets?.length() ?: 0)).firstNotNullOfOrNull { index ->
+                assets?.optJSONObject(index)?.optString("browser_download_url")
+                    ?.takeIf { it.startsWith("$ReleasePage/download/") && it.endsWith(".apk", ignoreCase = true) }
+            }
+        }.onFailure { status = it.message ?: "Couldn’t check for updates" }
+        loading = false
+    }
+
+    fun open(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show() }
+    }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Bloom updates") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(status)
+                androidx.compose.material3.TextButton(onClick = { request++ }, enabled = !loading) { Text("Refresh") }
+                apkUrl?.let { url ->
+                    androidx.compose.material3.TextButton(onClick = { open(url) }) { Text("Download APK") }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = { open(releaseUrl) }) { Text("Open release") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+private fun compareReleaseVersion(tag: String, installed: String): Int? {
+    fun components(value: String): List<Int>? = value.trim().removePrefix("v")
+        .substringBefore('+').substringBefore('-').split('.').map { it.toIntOrNull() ?: return null }
+
+    val latest = components(tag) ?: return null
+    val current = components(installed) ?: return null
+    repeat(maxOf(latest.size, current.size)) { index ->
+        val order = (latest.getOrNull(index) ?: 0).compareTo(current.getOrNull(index) ?: 0)
+        if (order != 0) return order
+    }
+    val latestPrerelease = tag.substringBefore('+').contains('-')
+    val currentPrerelease = installed.substringBefore('+').contains('-')
+    return currentPrerelease.compareTo(latestPrerelease)
 }

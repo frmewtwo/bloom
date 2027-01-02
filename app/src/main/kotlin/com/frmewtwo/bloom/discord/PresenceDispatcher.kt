@@ -34,24 +34,38 @@ enum class StatusDisplayMode(val sdkValue: Int, val label: String) {
     }
 }
 
-/**
- * Pure Kotlin template expander for per-app overrides: {app}, {title}, {artist}, {album}.
- */
 object TemplateExpander {
+    private val placeholder = Regex("""\{[a-zA-Z_][a-zA-Z_0-9]*}""")
+    private val separator = Regex("""\s+(?:[·•|–—-]|/)\s+""")
+
     fun expand(
         template: String,
         app: String,
         title: String = "",
         artist: String = "",
         album: String = "",
+        battery: String = "",
+        playback: String = "",
+        season: String = "",
+        episode: String = "",
+        duration: String = "",
     ): String {
-        if (template.isBlank()) return ""
-        return template
-            .replace("{app}", app)
-            .replace("{title}", title)
-            .replace("{artist}", artist)
-            .replace("{album}", album)
-            .trim()
+        val values = mapOf(
+            "{app}" to app, "{title}" to title, "{artist}" to artist, "{album}" to album,
+            "{battery}" to battery, "{playback}" to playback, "{season}" to season,
+            "{episode}" to episode, "{duration}" to duration,
+        )
+        val parts = separator.split(template)
+        val separators = separator.findAll(template).map { it.value }.toList()
+        return buildString {
+            parts.forEachIndexed { index, part ->
+                val expanded = placeholder.replace(part) { values[it.value].orEmpty() }.trim()
+                if (expanded.isNotEmpty()) {
+                    if (isNotEmpty()) append(separators[index - 1])
+                    append(expanded)
+                }
+            }
+        }
     }
 }
 
@@ -83,7 +97,7 @@ data class PresencePayload(
  * Validation helpers enforced before any image URL, button, or text enters IPC JSON.
  */
 object PresenceValidator {
-    const val MAX_IMAGE_URL_LEN = 128
+    const val MAX_IMAGE_URL_LEN = 300
     const val MAX_BUTTON_LABEL_LEN = 32
     const val MAX_BUTTON_URL_LEN = 512
     const val MIN_TEXT_LEN = 2
@@ -92,7 +106,7 @@ object PresenceValidator {
     fun sanitizeImageUrl(url: String?): String {
         if (url.isNullOrBlank()) return ""
         val trimmed = url.trim()
-        return if (trimmed.startsWith("https://") && trimmed.length <= MAX_IMAGE_URL_LEN) {
+        return if ((trimmed.startsWith("https://") || trimmed.startsWith("mp:external/")) && trimmed.length <= MAX_IMAGE_URL_LEN) {
             trimmed
         } else {
             ""

@@ -11,6 +11,7 @@ import com.frmewtwo.bloom.BuildConfig
 import com.frmewtwo.bloom.discord.ActivityVerb
 import com.frmewtwo.bloom.discord.StatusDisplayMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "bloom_prefs")
@@ -53,8 +54,9 @@ enum class ThemeMode(val label: String) {
 
 enum class TimestampMode(val label: String) {
     ELAPSED("Elapsed"),
-    CUSTOM("Custom"),
-    OFF("Off"),
+    REMAINING("Remaining"),
+    CUSTOM("Fixed"),
+    OFF("None"),
 }
 
 enum class TransportMode(val label: String, val subtitle: String) {
@@ -111,6 +113,7 @@ data class BloomSettings(
     val launcherGraceHoldMs: Long = 2_000L,
     // Global presence formatting and privacy
     val defaultStatusDisplayMode: StatusDisplayMode = StatusDisplayMode.DETAILS,
+    val mediaTimestampMode: TimestampMode? = null,
     val showElapsedTimestamps: Boolean = true,
     val showMediaProgressBar: Boolean = true,
     val showAppBadgeOnMedia: Boolean = true,
@@ -157,6 +160,7 @@ class BloomPreferences(private val context: Context) {
         val LAUNCHER_GRACE_MS = longPreferencesKey("launcher_grace_ms")
 
         val DEFAULT_STATUS_DISPLAY = intPreferencesKey("default_status_display")
+        val MEDIA_TIMESTAMP_MODE = stringPreferencesKey("media_timestamp_mode")
         val SHOW_ELAPSED = booleanPreferencesKey("show_elapsed")
         val SHOW_PROGRESS_BAR = booleanPreferencesKey("show_progress_bar")
         val SHOW_APP_BADGE_MEDIA = booleanPreferencesKey("show_app_badge_media")
@@ -224,6 +228,7 @@ class BloomPreferences(private val context: Context) {
             defaultStatusDisplayMode = StatusDisplayMode.fromSdkValue(
                 prefs[Keys.DEFAULT_STATUS_DISPLAY] ?: StatusDisplayMode.DETAILS.sdkValue,
             ),
+            mediaTimestampMode = TimestampMode.entries.firstOrNull { it.name == prefs[Keys.MEDIA_TIMESTAMP_MODE] },
             showElapsedTimestamps = prefs[Keys.SHOW_ELAPSED] ?: true,
             showMediaProgressBar = prefs[Keys.SHOW_PROGRESS_BAR] ?: true,
             showAppBadgeOnMedia = prefs[Keys.SHOW_APP_BADGE_MEDIA] ?: true,
@@ -370,6 +375,13 @@ class BloomPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.DEFAULT_STATUS_DISPLAY] = mode.sdkValue }
     }
 
+    suspend fun setMediaTimestampMode(mode: TimestampMode) {
+        context.dataStore.edit {
+            it[Keys.MEDIA_TIMESTAMP_MODE] = mode.name
+            it[Keys.SHOW_ELAPSED] = mode != TimestampMode.OFF
+        }
+    }
+
     suspend fun setShowElapsedTimestamps(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_ELAPSED] = enabled }
     }
@@ -406,15 +418,10 @@ class BloomPreferences(private val context: Context) {
     }
 
     suspend fun readPkceSession(): Pair<String, String>? {
-        var result: Pair<String, String>? = null
-        context.dataStore.edit { prefs ->
-            val v = prefs[Keys.PKCE_CODE_VERIFIER].orEmpty()
-            val s = prefs[Keys.PKCE_STATE].orEmpty()
-            if (v.isNotBlank() && s.isNotBlank()) {
-                result = v to s
-            }
-        }
-        return result
+        val prefs = context.dataStore.data.first()
+        val verifier = prefs[Keys.PKCE_CODE_VERIFIER]?.takeIf { it.isNotBlank() } ?: return null
+        val state = prefs[Keys.PKCE_STATE]?.takeIf { it.isNotBlank() } ?: return null
+        return verifier to state
     }
 
     suspend fun clearPkceSession() {

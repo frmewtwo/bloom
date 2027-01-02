@@ -45,6 +45,15 @@ class MainActivity : ComponentActivity() {
 
         val app = application as BloomApp
         handleOAuthIntent(intent, app)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            val prefs = getPreferences(MODE_PRIVATE)
+            if (!prefs.getBoolean("asked_notifications", false)) {
+                prefs.edit().putBoolean("asked_notifications", true).apply()
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
 
         setContent {
             val loadedSettings by app.preferences.settings.collectAsState(initial = null)
@@ -96,10 +105,20 @@ class MainActivity : ComponentActivity() {
         val data = intent?.data ?: return
         val scheme = data.scheme.orEmpty()
         if (!scheme.startsWith("discord-") || data.path != "/authorize/callback") return
-        val code = data.getQueryParameter("code")?.takeIf { it.isNotBlank() } ?: return
+        val code = data.getQueryParameter("code")?.takeIf { it.isNotBlank() }
+        val oauthError = data.getQueryParameter("error")
         val state = data.getQueryParameter("state").orEmpty()
         lifecycleScope.launch {
             val appId = app.preferences.settings.first().discordAppId
+            if (scheme != "discord-$appId") return@launch
+            if (oauthError != null) {
+                val saved = app.preferences.readPkceSession()
+                if (saved == null || saved.second != state) return@launch
+                app.preferences.clearPkceSession()
+                Toast.makeText(this@MainActivity, "Discord sign-in failed ($oauthError)", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (code == null) return@launch
             val result = app.discordTransport.fallback.handleOAuthCallback(
                 appId = appId,
                 code = code,
@@ -108,7 +127,7 @@ class MainActivity : ComponentActivity() {
                 httpClient = oauthHttpClient,
             )
             result.onSuccess {
-                Toast.makeText(this@MainActivity, "Discord OAuth2 connected", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Discord sign-in complete", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
                 Toast.makeText(
                     this@MainActivity,

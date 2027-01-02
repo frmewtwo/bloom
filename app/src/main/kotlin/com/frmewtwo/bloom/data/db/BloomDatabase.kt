@@ -43,6 +43,11 @@ data class AppOverrideEntity(
     val showTimestamps: Boolean = true,
     @ColumnInfo(defaultValue = "0")
     val priority: Int = 0,
+    val button1Label: String? = null,
+    val button1Url: String? = null,
+    val button2Label: String? = null,
+    val button2Url: String? = null,
+    val streamingIdentity: String? = null,
 )
 
 @Entity(tableName = "recent_activities")
@@ -133,7 +138,7 @@ interface CustomPresetDao {
         RecentActivityEntity::class,
         CustomPresetEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class BloomDatabase : RoomDatabase() {
@@ -160,6 +165,13 @@ abstract class BloomDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf("button1Label", "button1Url", "button2Label", "button2Url", "streamingIdentity")
+                    .forEach { column -> db.execSQL("ALTER TABLE app_overrides ADD COLUMN ${column} TEXT") }
+            }
+        }
+
         @Volatile
         private var instance: BloomDatabase? = null
 
@@ -169,7 +181,7 @@ abstract class BloomDatabase : RoomDatabase() {
                     context.applicationContext,
                     BloomDatabase::class.java,
                     "bloom.db",
-                ).addMigrations(MIGRATION_2_3).build().also { instance = it }
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4).fallbackToDestructiveMigrationFrom(false, 1).build().also { instance = it }
             }
     }
 }

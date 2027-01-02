@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Android Quick Settings Tile allowing one-tap toggling of Bloom RPC from the notification shade.
@@ -39,6 +40,7 @@ class BloomTileService : TileService() {
                 }.getOrNull() ?: RpcMode.MEDIA
                 BloomService.setMode(this@BloomTileService, preferred)
             }
+            withTimeoutOrNull(5_000L) { RpcCoordinator.state.first { it.mode != currentMode } }
             refreshTile()
         }
     }

@@ -127,6 +127,28 @@ object DiscordOAuthPkce {
         }
     }
 
+    suspend fun refreshToken(client: OkHttpClient, appId: Long, token: String): Result<OAuthTokenBundle> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val form = FormBody.Builder()
+                    .add("client_id", appId.toString())
+                    .add("grant_type", "refresh_token")
+                    .add("refresh_token", token)
+                    .build()
+                val request = Request.Builder().url(TOKEN_ENDPOINT).post(form).build()
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val reason = runCatching { json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
+                        if (reason == "invalid_grant") error("OAuth refresh grant invalid")
+                        error("HTTP ${response.code}")
+                    }
+                    val bundle = parseTokenResponse(body) ?: error("Invalid refresh response")
+                    bundle.copy(refreshToken = bundle.refreshToken.ifBlank { token })
+                }
+            }
+        }
+
     private fun base64UrlEncode(bytes: ByteArray): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 }

@@ -77,6 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun CustomRpcStudioScreen(
     initial: CustomRpcConfig,
@@ -93,22 +94,22 @@ fun CustomRpcStudioScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var verb by remember(initial) { mutableStateOf(initial.verb) }
-    var displayMode by remember(initial) { mutableStateOf(initial.statusDisplayMode) }
-    var name by remember(initial) { mutableStateOf(initial.name) }
-    var details by remember(initial) { mutableStateOf(initial.details) }
-    var state by remember(initial) { mutableStateOf(initial.state) }
-    var largeImage by remember(initial) { mutableStateOf(initial.largeImageUrl) }
-    var largeText by remember(initial) { mutableStateOf(initial.largeText) }
-    var smallImage by remember(initial) { mutableStateOf(initial.smallImageUrl) }
-    var smallText by remember(initial) { mutableStateOf(initial.smallText) }
-    var tsMode by remember(initial) { mutableStateOf(initial.timestampMode) }
-    var customStart by remember(initial) { mutableStateOf(if (initial.customStartEpochSec > 0) initial.customStartEpochSec.toString() else "") }
-    var customEnd by remember(initial) { mutableStateOf(if (initial.customEndEpochSec > 0) initial.customEndEpochSec.toString() else "") }
-    var btn1Label by remember(initial) { mutableStateOf(initial.button1Label) }
-    var btn1Url by remember(initial) { mutableStateOf(initial.button1Url) }
-    var btn2Label by remember(initial) { mutableStateOf(initial.button2Label) }
-    var btn2Url by remember(initial) { mutableStateOf(initial.button2Url) }
+    var verb by remember { mutableStateOf(initial.verb) }
+    var displayMode by remember { mutableStateOf(initial.statusDisplayMode) }
+    var name by remember { mutableStateOf(initial.name) }
+    var details by remember { mutableStateOf(initial.details) }
+    var state by remember { mutableStateOf(initial.state) }
+    var largeImage by remember { mutableStateOf(initial.largeImageUrl) }
+    var largeText by remember { mutableStateOf(initial.largeText) }
+    var smallImage by remember { mutableStateOf(initial.smallImageUrl) }
+    var smallText by remember { mutableStateOf(initial.smallText) }
+    var tsMode by remember { mutableStateOf(initial.timestampMode) }
+    var customStart by remember { mutableStateOf(if (initial.customStartEpochSec > 0) initial.customStartEpochSec.toString() else "") }
+    var customEnd by remember { mutableStateOf(if (initial.customEndEpochSec > 0) initial.customEndEpochSec.toString() else "") }
+    var btn1Label by remember { mutableStateOf(initial.button1Label) }
+    var btn1Url by remember { mutableStateOf(initial.button1Url) }
+    var btn2Label by remember { mutableStateOf(initial.button2Label) }
+    var btn2Url by remember { mutableStateOf(initial.button2Url) }
     var presetName by remember { mutableStateOf("") }
     var uploadingSlot by remember { mutableStateOf<String?>(null) }
 
@@ -377,7 +378,7 @@ fun CustomRpcStudioScreen(
         item {
             ExpressiveCard {
                 Text("Timestamps", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TimestampMode.entries.forEach { mode ->
                         FilterChip(
                             selected = tsMode == mode,
@@ -387,9 +388,9 @@ fun CustomRpcStudioScreen(
                         )
                     }
                 }
-                if (tsMode == TimestampMode.CUSTOM) {
+                if (tsMode == TimestampMode.CUSTOM || tsMode == TimestampMode.REMAINING) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
+                        if (tsMode == TimestampMode.CUSTOM) OutlinedTextField(
                             value = customStart,
                             onValueChange = { customStart = it.filter(Char::isDigit) },
                             label = { Text("Start (Unix sec)") },

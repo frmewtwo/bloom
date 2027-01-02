@@ -74,19 +74,21 @@ class BloomNotificationListener : NotificationListenerService() {
         val largeBitmap = extractLargeBitmap(sbn.notification)
         val nowElapsed = SystemClock.elapsedRealtime()
 
+        val playback = token?.let { runCatching { android.media.session.MediaController(this, it).playbackState }.getOrNull() }
+
         // Even if title is blank in notification extras, publish the token so MediaController reads full metadata!
         val candidate = MediaSessionCandidate(
             key = tokenKey,
             packageName = sbn.packageName,
             title = title,
             artist = artist,
-            playbackState = MediaPlaybackStates.STATE_PLAYING,
-            positionMs = 0L,
+            playbackState = playback?.state ?: MediaPlaybackStates.STATE_NONE,
+            positionMs = playback?.position ?: 0L,
             durationMs = 0L,
-            playbackSpeed = 1f,
-            lastPositionUpdateElapsedMs = nowElapsed,
+            playbackSpeed = playback?.playbackSpeed ?: 0f,
+            lastPositionUpdateElapsedMs = playback?.lastPositionUpdateTime ?: nowElapsed,
             activeListIndex = 100,
-            lastSeenElapsedMs = nowElapsed,
+            lastSeenElapsedMs = playback?.lastPositionUpdateTime?.takeIf { it > 0L } ?: nowElapsed,
         )
         EngineBus.putNotificationMedia(
             key = notificationKey(sbn),

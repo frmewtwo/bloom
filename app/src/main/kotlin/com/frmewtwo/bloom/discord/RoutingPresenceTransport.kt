@@ -59,55 +59,46 @@ class RoutingPresenceTransport(
     override fun recentEvents(): List<String> =
         (aidl.recentEvents() + fallback.recentEvents()).takeLast(30)
 
+    private suspend fun switchBackend(oauth: Boolean) {
+        if (usingOAuth != oauth) {
+            val previous = if (usingOAuth) fallback else aidl
+            if (previous.hasPublishedActivity) {
+                previous.clearActivity("transport_changed", disconnectAfterClear = false, appIdForReconnect = aidl.boundAppId)
+            }
+        }
+        usingOAuth = oauth
+        activeBackendName = if (oauth) "Discord OAuth2 (Social SDK)" else "Direct AIDL (IDiscordRpcService)"
+    }
+
     override suspend fun sendActivity(appId: Long, payload: PresencePayload): RpcFrameReply? {
-        if (payload.applicationIdOverride != null) {
-            if (fallback.hasPublishedActivity) {
-                fallback.clearActivity("streaming_identity", disconnectAfterClear = false, appIdForReconnect = 0L)
-            }
-            if (transportMode == TransportMode.FALLBACK_ONLY) {
-                if (aidl.hasPublishedActivity) {
-                    aidl.clearActivity("streaming_identity_requires_aidl", disconnectAfterClear = true, appIdForReconnect = 0L)
-                }
-                return null
-            }
-            if (aidl.hasPublishedActivity && aidl.boundAppId != appId) {
-                aidl.clearActivity("streaming_identity_changed", disconnectAfterClear = true, appIdForReconnect = 0L)
-            }
-            usingOAuth = false
-            activeBackendName = "Direct AIDL (IDiscordRpcService)"
-            return aidl.sendActivity(appId, payload)
+        val mode = transportMode
+        if (mode == TransportMode.FALLBACK_ONLY) {
+            if (payload.applicationIdOverride != null) return null
+            switchBackend(oauth = true)
+            return fallback.sendActivity(appId, payload)
         }
         if (aidl.hasPublishedActivity && aidl.boundAppId != appId) {
-            aidl.clearActivity("application_identity_changed", disconnectAfterClear = true, appIdForReconnect = 0L)
+            aidl.clearActivity("application_identity_changed", disconnectAfterClear = true, appIdForReconnect = aidl.boundAppId)
         }
-        return when (transportMode) {
-            TransportMode.AIDL_ONLY -> {
-                usingOAuth = false
-                activeBackendName = "Direct AIDL (IDiscordRpcService)"
-                aidl.sendActivity(appId, payload)
-            }
-            TransportMode.FALLBACK_ONLY -> {
-                usingOAuth = true
-                activeBackendName = "Discord OAuth2 (Social SDK)"
-                fallback.sendActivity(appId, payload)
-            }
-            TransportMode.AUTO -> {
-                val primaryReply = aidl.sendActivity(appId, payload)
-                if (primaryReply != null && primaryReply.ok) {
-                    usingOAuth = false
-                    activeBackendName = "Direct AIDL (IDiscordRpcService)"
-                    primaryReply
-                } else if (fallback.isSignedIn) {
-                    usingOAuth = true
-                    activeBackendName = "Discord OAuth2 (Social SDK)"
-                    fallback.sendActivity(appId, payload)
-                } else {
-                    usingOAuth = false
-                    activeBackendName = "Direct AIDL (IDiscordRpcService)"
-                    primaryReply
-                }
-            }
+
+        // Probe the AIDL connection before clearing OAuth, so an unavailable client
+        // does not repeatedly clear a working fallback session.
+        if (mode == TransportMode.AUTO && payload.applicationIdOverride == null &&
+            fallback.isSignedIn && !aidl.connectOrNull(appId)
+        ) {
+            switchBackend(oauth = true)
+            return fallback.sendActivity(appId, payload)
         }
+
+        switchBackend(oauth = false)
+        val reply = aidl.sendActivity(appId, payload)
+        if (mode == TransportMode.AUTO && payload.applicationIdOverride == null &&
+            reply?.ok != true && fallback.isSignedIn
+        ) {
+            switchBackend(oauth = true)
+            return fallback.sendActivity(appId, payload)
+        }
+        return reply
     }
 
     override suspend fun clearActivity(

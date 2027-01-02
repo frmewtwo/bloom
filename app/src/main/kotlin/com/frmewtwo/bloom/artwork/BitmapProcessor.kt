@@ -70,7 +70,11 @@ object BitmapProcessor {
                 source
             }
             val scaled = if (soft.width != TARGET_SIZE || soft.height != TARGET_SIZE) {
-                Bitmap.createScaledBitmap(soft, TARGET_SIZE, TARGET_SIZE, true)
+                val side = minOf(soft.width, soft.height)
+                val square = Bitmap.createBitmap(soft, (soft.width - side) / 2, (soft.height - side) / 2, side, side)
+                val scaled = Bitmap.createScaledBitmap(square, TARGET_SIZE, TARGET_SIZE, true)
+                if (square !== soft && square !== scaled) square.recycle()
+                scaled
             } else {
                 soft
             }

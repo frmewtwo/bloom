@@ -16,12 +16,15 @@ class AppDebounceMachine(
         val isLauncherGrace: Boolean,
     )
 
+    @Volatile
     var committedPackage: String? = null
         private set
 
+    @Volatile
     var pending: PendingTransition? = null
         private set
 
+    @Synchronized
     fun onCandidate(
         packageName: String?,
         nowMs: Long,
@@ -40,6 +43,8 @@ class AppDebounceMachine(
             return null
         }
 
+        if (pending?.targetPackage == target && pending?.isLauncherGrace == isLauncher) return pending
+
         val delayMs = if (isLauncher) launcherGraceHoldMs else appSwitchDebounceMs
         val next = PendingTransition(
             targetPackage = target,
@@ -53,6 +58,7 @@ class AppDebounceMachine(
     /**
      * Commits pending transition if its due time has passed. Returns true if committedPackage changed.
      */
+    @Synchronized
     fun tick(nowMs: Long): Boolean {
         val current = pending ?: return false
         if (nowMs < current.dueAtMs) return false
@@ -62,6 +68,7 @@ class AppDebounceMachine(
         return true
     }
 
+    @Synchronized
     fun clear() {
         committedPackage = null
         pending = null

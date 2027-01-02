@@ -608,17 +608,19 @@ class BloomCoreTests {
     }
 
     @Test
-    fun urlGuard_enforcesHttpsAnd128CharLimit() {
+    fun urlGuard_enforcesHttpsAnd300CharLimit() {
         val valid = "https://bloom-api.goutam978112.workers.dev/i/0123456789ab.jpg"
         assertEquals(valid, PresenceValidator.sanitizeImageUrl(valid))
         assertEquals("", PresenceValidator.sanitizeImageUrl("http://example.com/icon.png"))
 
-        val exact128 = "https://a.com/" + "x".repeat(128 - "https://a.com/".length)
-        assertEquals(128, exact128.length)
-        assertEquals(exact128, PresenceValidator.sanitizeImageUrl(exact128))
+        val exact300 = "https://a.com/" + "x".repeat(300 - "https://a.com/".length)
+        assertEquals(300, exact300.length)
+        assertEquals(exact300, PresenceValidator.sanitizeImageUrl(exact300))
 
-        val tooLong129 = exact128 + "x"
-        assertEquals("", PresenceValidator.sanitizeImageUrl(tooLong129))
+        assertEquals("mp:external/example", PresenceValidator.sanitizeImageUrl("mp:external/example"))
+
+        val tooLong301 = exact300 + "x"
+        assertEquals("", PresenceValidator.sanitizeImageUrl(tooLong301))
     }
 
     @Test
