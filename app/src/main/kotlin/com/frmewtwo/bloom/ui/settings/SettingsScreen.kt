@@ -60,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -129,6 +130,8 @@ fun SettingsScreen(
     val haptics = rememberBloomHaptics()
     val reducedMotion = rememberReducedMotion()
     val sem = LocalBloomSemanticColors.current
+    val isOAuthSignedIn by discordTransport.fallback.isSignedInFlow.collectAsState()
+    val oauthStateLabel by discordTransport.fallback.authStateLabelFlow.collectAsState()
     val isXiaomiDevice = remember { DeviceInfo.isXiaomiHyperOsOrMiui() }
     val connectionRowCount = if (isXiaomiDevice) 4 else 3
 
@@ -171,7 +174,7 @@ fun SettingsScreen(
                     title = "Connection method",
                     subtitle = "${settings.transportMode.label} • ${
                         if (diagnostics.connectedPackage != "-") diagnostics.connectedPackage
-                        else discordTransport.fallback.authStateLabel
+                        else oauthStateLabel
                     }",
                     icon = Icons.Rounded.Link,
                     iconTint = if (diagnostics.isTransportOpen) sem.connected else MaterialTheme.colorScheme.primary,
@@ -244,12 +247,12 @@ fun SettingsScreen(
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text("Discord OAuth2 account", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "${discordTransport.fallback.authStateLabel} • PKCE S256 (Keystore)",
+                                    "$oauthStateLabel • PKCE S256 (Keystore)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (discordTransport.fallback.isSignedIn) {
+                            if (isOAuthSignedIn) {
                                 OutlinedButton(
                                     onClick = {
                                         scope.launch {

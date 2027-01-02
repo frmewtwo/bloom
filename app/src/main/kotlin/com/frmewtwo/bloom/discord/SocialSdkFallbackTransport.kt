@@ -3,6 +3,9 @@ package com.frmewtwo.bloom.discord
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -70,7 +73,19 @@ class SocialSdkFallbackTransport(
         eventLog.add("[${timeFmt.format(Date())}] sdk: $msg")
     }
 
+    private val _isSignedInFlow = MutableStateFlow(tokenStore.hasToken())
+    val isSignedInFlow: StateFlow<Boolean> = _isSignedInFlow.asStateFlow()
+
+    private val _authStateLabelFlow = MutableStateFlow(computeAuthStateLabel())
+    val authStateLabelFlow: StateFlow<String> = _authStateLabelFlow.asStateFlow()
+
+    private fun refreshAuthFlows() {
+        _isSignedInFlow.value = tokenStore.hasToken()
+        _authStateLabelFlow.value = computeAuthStateLabel()
+    }
+
     private fun notifyState() {
+        refreshAuthFlows()
         onStateChanged?.invoke()
     }
 
@@ -78,19 +93,26 @@ class SocialSdkFallbackTransport(
         get() = tokenStore.hasToken()
 
     val authStateLabel: String
-        get() = when {
-            isOpen -> "Connected (Discord OAuth2)"
-            !DiscordBridge.isLibraryLoaded -> "SDK unavailable"
-            else -> {
-                val raw = runCatching { DiscordBridge.nativeGetAuthState() }.getOrDefault("signed_out")
-                when (raw) {
-                    "signed_in" -> "Signed in (connecting…)"
-                    "authorizing" -> "Waiting for browser…"
-                    "error" -> "Auth error"
-                    else -> if (tokenStore.hasToken()) "Saved session" else "Not connected"
-                }
+        get() = computeAuthStateLabel()
+
+    private fun computeAuthStateLabel(): String = when {
+        isOpen -> "Connected (Discord OAuth2)"
+        !DiscordBridge.isLibraryLoaded -> "SDK unavailable"
+        else -> {
+            val raw = runCatching { DiscordBridge.nativeGetAuthState() }.getOrDefault("signed_out")
+            when (raw) {
+                "signed_in" -> "Signed in (connecting…)"
+                "connecting" -> "Connecting…"
+                "authorizing" -> "Waiting for browser…"
+                "error" -> "Auth error"
+                else -> if (tokenStore.hasToken()) "Saved session" else "Not connected"
             }
         }
+    }
+
+    init {
+        refreshAuthFlows()
+    }
 
     /**
      * Launches Discord OAuth2 PKCE (S256) in the system browser / Custom Tab after persisting
@@ -233,7 +255,7 @@ class SocialSdkFallbackTransport(
             lastError = "Discord Social SDK native library unavailable"
             return false
         }
-        if (initialized && currentAppId == appId && isOpen) return true
+        if (initialized && currentAppId == appId && (isOpen || isConnecting)) return true
         val bundle = tokenStore.load() ?: run {
             lastError = "Connect Discord OAuth2 in Settings → Connection"
             return false
@@ -265,6 +287,30 @@ class SocialSdkFallbackTransport(
             if (!ensureInitialized(appId)) {
                 notifyState()
                 return@withContext null
+            }
+            // Wait up to 5s pumping RunCallbacks() until UpdateToken -> Connect() -> Ready/Connected
+            if (!isOpen) {
+                var waitedReady = 0
+                while (waitedReady < 50 && !isOpen) {
+                    runCatching { DiscordBridge.nativeRunCallbacks() }
+                    val authState = runCatching { DiscordBridge.nativeGetAuthState() }.getOrDefault("")
+                    if (authState == "error") {
+                        lastError = runCatching { DiscordBridge.nativeGetLastError() }.getOrDefault("Auth error")
+                        logEvent("aborted wait for Ready: $lastError")
+                        notifyState()
+                        return@withContext null
+                    }
+                    delay(100L)
+                    waitedReady++
+                }
+                refreshAuthFlows()
+                if (!isOpen) {
+                    val err = runCatching { DiscordBridge.nativeGetLastError() }.getOrDefault("")
+                    lastError = err.ifBlank { "Timed out waiting for Discord OAuth2 Ready" }
+                    logEvent(lastError)
+                    notifyState()
+                    return@withContext null
+                }
             }
             val gen = DiscordBridge.nativeBeginGeneration()
             val prevSeq = DiscordBridge.nativeGetLastUpdateSeq()

@@ -48,6 +48,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -128,6 +129,8 @@ fun AdvancedDiagnosticsScreen(
         mutableFloatStateOf(settings.pausedMediaTimeoutSec.toFloat())
     }
 
+    val oauthStateLabel by discordTransport.fallback.authStateLabelFlow.collectAsState()
+
     val diagnosticsText = remember(
         diagnostics,
         usageGranted,
@@ -135,6 +138,7 @@ fun AdvancedDiagnosticsScreen(
         nlsGranted,
         nlsConnected,
         settings.transportMode,
+        oauthStateLabel,
     ) {
         buildString {
             appendLine(deviceDiagnosticsLine)
@@ -142,7 +146,7 @@ fun AdvancedDiagnosticsScreen(
             appendLine("connectionMode: ${settings.transportMode.label}")
             appendLine("transport: ${diagnostics.transport}")
             appendLine("discordPkg: ${diagnostics.connectedPackage}")
-            appendLine("oauthStatus: ${discordTransport.fallback.authStateLabel}")
+            appendLine("oauthStatus: $oauthStateLabel")
             appendLine("isOpen: ${diagnostics.isTransportOpen} | connecting: ${diagnostics.isConnectingAttempt} | published: ${diagnostics.hasPublishedActivity}")
             appendLine("lastAction: ${diagnostics.lastRpcAction}")
             appendLine("lastAck: ${diagnostics.lastAckJson}")

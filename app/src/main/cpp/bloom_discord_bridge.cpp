@@ -52,6 +52,7 @@ std::atomic<bool> g_has_pending_token_exchange{false};
 std::string g_pending_update_token;
 std::atomic<int> g_pending_update_token_type{0};
 std::atomic<bool> g_has_pending_token_update{false};
+std::atomic<bool> g_has_pending_connect{false};
 
 discordpp::Activity g_last_activity;
 bool g_has_last_activity = false;
@@ -252,6 +253,10 @@ void process_pending_oauth_steps_locked() {
             });
         g_client->Connect();
     }
+
+    if (g_has_pending_connect.exchange(false)) {
+        g_client->Connect();
+    }
 }
 
 discordpp::Activity build_activity(
@@ -385,13 +390,14 @@ Java_com_frmewtwo_bloom_discord_DiscordBridge_nativeInitOAuthWithToken(
             }
             if (result.Successful()) {
                 g_oauth_authenticated.store(true);
+                g_has_pending_connect.store(true);
             } else {
                 g_oauth_authenticated.store(false);
+                g_has_pending_connect.store(false);
                 g_status.store(static_cast<int>(discordpp::Client::Status::Disconnected));
             }
             g_auth_seq.fetch_add(1);
         });
-    g_client->Connect();
     discordpp::RunCallbacks();
     return JNI_TRUE;
 }
