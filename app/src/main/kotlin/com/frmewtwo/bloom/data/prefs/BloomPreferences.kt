@@ -57,10 +57,10 @@ enum class TimestampMode(val label: String) {
     OFF("Off"),
 }
 
-enum class TransportMode(val label: String) {
-    AUTO("Auto (AIDL → Fallback)"),
-    AIDL_ONLY("AIDL only"),
-    FALLBACK_ONLY("Fallback only"),
+enum class TransportMode(val label: String, val subtitle: String) {
+    AUTO("Auto", "Try Direct AIDL, then Discord OAuth2"),
+    AIDL_ONLY("Direct AIDL", "Official local Discord IPC (no login)"),
+    FALLBACK_ONLY("Discord OAuth2", "Account-verified Social SDK RPC"),
 }
 
 data class CustomRpcConfig(
@@ -149,6 +149,8 @@ class BloomPreferences(private val context: Context) {
         val INSTANT_CLEAR = booleanPreferencesKey("instant_clear")
         val SOURCE_PRIORITY_ORDER = stringPreferencesKey("source_priority_order")
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
+        val PKCE_CODE_VERIFIER = stringPreferencesKey("pkce_code_verifier")
+        val PKCE_STATE = stringPreferencesKey("pkce_state")
 
         val CUSTOM_VERB = stringPreferencesKey("custom_verb")
         val CUSTOM_STATUS_DISPLAY = intPreferencesKey("custom_status_display")
@@ -345,6 +347,32 @@ class BloomPreferences(private val context: Context) {
 
     suspend fun setHasCompletedOnboarding(completed: Boolean) {
         context.dataStore.edit { it[Keys.HAS_COMPLETED_ONBOARDING] = completed }
+    }
+
+    suspend fun savePkceSession(codeVerifier: String, state: String) {
+        context.dataStore.edit {
+            it[Keys.PKCE_CODE_VERIFIER] = codeVerifier
+            it[Keys.PKCE_STATE] = state
+        }
+    }
+
+    suspend fun readPkceSession(): Pair<String, String>? {
+        var result: Pair<String, String>? = null
+        context.dataStore.edit { prefs ->
+            val v = prefs[Keys.PKCE_CODE_VERIFIER].orEmpty()
+            val s = prefs[Keys.PKCE_STATE].orEmpty()
+            if (v.isNotBlank() && s.isNotBlank()) {
+                result = v to s
+            }
+        }
+        return result
+    }
+
+    suspend fun clearPkceSession() {
+        context.dataStore.edit {
+            it.remove(Keys.PKCE_CODE_VERIFIER)
+            it.remove(Keys.PKCE_STATE)
+        }
     }
 
     suspend fun setCustomRpc(config: CustomRpcConfig) {

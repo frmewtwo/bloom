@@ -4,8 +4,6 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -35,7 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -242,6 +239,7 @@ fun AppsScreen(
                             )
                         },
                         onEdit = { editingApp = app },
+                        modifier = if (reducedMotion) Modifier else Modifier.animateItem(),
                     )
                 }
             }
@@ -269,6 +267,7 @@ fun AppsScreen(
                             )
                         },
                         onEdit = { editingApp = app },
+                        modifier = if (reducedMotion) Modifier else Modifier.animateItem(),
                     )
                 }
             }
@@ -297,6 +296,7 @@ private fun AppRow(
     count: Int,
     onToggleHidden: () -> Unit,
     onEdit: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val sem = LocalBloomSemanticColors.current
     val iconBitmap = remember(item.packageName) {
@@ -322,7 +322,7 @@ private fun AppRow(
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = shape,
         border = BorderStroke(0.5.dp, sem.subtleBorder),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .clickable(onClick = onEdit),
@@ -371,14 +371,6 @@ private fun AppRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            IconButton(onClick = onEdit, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    Icons.Rounded.Edit,
-                    contentDescription = "Customize app",
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             IconButton(onClick = onToggleHidden, modifier = Modifier.size(40.dp)) {
                 Icon(

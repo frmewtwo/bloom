@@ -78,17 +78,97 @@ class SocialSdkFallbackTransport(
         get() = tokenStore.hasToken()
 
     val authStateLabel: String
-        get() = if (!DiscordBridge.isLibraryLoaded) {
-            "SDK unavailable"
-        } else {
-            val raw = runCatching { DiscordBridge.nativeGetAuthState() }.getOrDefault("signed_out")
-            when (raw) {
-                "signed_in" -> if (isOpen) "Connected (OAuth2)" else "Signed in (connecting…)"
-                "authorizing" -> "Waiting for browser…"
-                "error" -> "Auth error"
-                else -> if (tokenStore.hasToken()) "Saved session" else "Not connected"
+        get() = when {
+            isOpen -> "Connected (Discord OAuth2)"
+            !DiscordBridge.isLibraryLoaded -> "SDK unavailable"
+            else -> {
+                val raw = runCatching { DiscordBridge.nativeGetAuthState() }.getOrDefault("signed_out")
+                when (raw) {
+                    "signed_in" -> "Signed in (connecting…)"
+                    "authorizing" -> "Waiting for browser…"
+                    "error" -> "Auth error"
+                    else -> if (tokenStore.hasToken()) "Saved session" else "Not connected"
+                }
             }
         }
+
+    /**
+     * Launches Discord OAuth2 PKCE (S256) in the system browser / Custom Tab after persisting
+     * `code_verifier` and `state` in DataStore so HyperOS process kills never wipe the flow.
+     */
+    suspend fun startOAuthWithPkce(
+        appId: Long,
+        preferences: com.frmewtwo.bloom.data.prefs.BloomPreferences,
+        launchUrl: (String) -> Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val session = DiscordOAuthPkce.generateSession()
+        val redirectUri = DiscordOAuthPkce.redirectUriForAppId(appId)
+        preferences.savePkceSession(session.codeVerifier, session.state)
+        val url = DiscordOAuthPkce.buildAuthorizeUrl(
+            appId = appId,
+            redirectUri = redirectUri,
+            session = session,
+        )
+        currentAppId = appId
+        lastAction = "OAUTH_START"
+        logEvent("starting PKCE S256 OAuth2 flow (redirect=$redirectUri)")
+        val launched = withContext(Dispatchers.Main) { launchUrl(url) }
+        if (!launched) {
+            preferences.clearPkceSession()
+            lastError = "No browser found for Discord OAuth2"
+            logEvent(lastError)
+        } else {
+            lastError = ""
+        }
+        notifyState()
+        launched
+    }
+
+    /**
+     * Completes an OAuth2 redirect (`discord-<APP_ID>:/authorize/callback?code=...&state=...`)
+     * by validating persisted `state` and exchanging `code` with `application/x-www-form-urlencoded`.
+     */
+    suspend fun handleOAuthCallback(
+        appId: Long,
+        code: String,
+        returnedState: String,
+        preferences: com.frmewtwo.bloom.data.prefs.BloomPreferences,
+        httpClient: okhttp3.OkHttpClient,
+    ): Result<OAuthTokenBundle> = withContext(Dispatchers.IO) {
+        val saved = preferences.readPkceSession()
+            ?: return@withContext Result.failure<OAuthTokenBundle>(IllegalStateException("Missing PKCE session"))
+        val (verifier, expectedState) = saved
+        if (returnedState != expectedState) {
+            preferences.clearPkceSession()
+            lastError = "OAuth2 state mismatch"
+            logEvent(lastError)
+            notifyState()
+            return@withContext Result.failure<OAuthTokenBundle>(SecurityException("OAuth2 state mismatch"))
+        }
+        val result = DiscordOAuthPkce.exchangeCodeForToken(
+            httpClient = httpClient,
+            appId = appId,
+            code = code,
+            codeVerifier = verifier,
+        )
+        preferences.clearPkceSession()
+        result.onSuccess { bundle ->
+            tokenStore.save(bundle)
+            currentAppId = appId
+            lastError = ""
+            lastAction = "OAUTH_CONNECTED"
+            logEvent("exchanged PKCE token (form-urlencoded) and stored in Keystore")
+            if (DiscordBridge.isLibraryLoaded) {
+                runCatching { DiscordBridge.nativeInitOAuthWithToken(appId, bundle.accessToken) }
+                    .onSuccess { ok -> initialized = ok }
+            }
+        }.onFailure { t ->
+            lastError = t.message ?: "Token exchange failed"
+            logEvent("token exchange failed: $lastError")
+        }
+        notifyState()
+        result
+    }
 
     suspend fun startOAuth(appId: Long): Boolean = withContext(Dispatchers.IO) {
         if (!DiscordBridge.isLibraryLoaded) {
@@ -155,7 +235,7 @@ class SocialSdkFallbackTransport(
         }
         if (initialized && currentAppId == appId && isOpen) return true
         val bundle = tokenStore.load() ?: run {
-            lastError = "Connect Discord (OAuth2) in Settings to enable fallback"
+            lastError = "Connect Discord OAuth2 in Settings → Connection"
             return false
         }
         val ok = runCatching {

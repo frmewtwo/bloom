@@ -4,10 +4,10 @@ import com.frmewtwo.bloom.data.prefs.TransportMode
 
 /**
  * Clean transport router behind `PresenceTransport`:
- *  - `AIDL_ONLY`: uses `DiscordIpcTransport` exclusively.
- *  - `FALLBACK_ONLY`: uses `SocialSdkFallbackTransport` exclusively.
- *  - `AUTO`: tries `DiscordIpcTransport` first; if bind/handshake fails and fallback is signed in,
- *    routes cleanly to `SocialSdkFallbackTransport` without touching detection/arbitration/artwork/UI.
+ *  - `AIDL_ONLY`: uses `DiscordIpcTransport` (Direct AIDL) exclusively.
+ *  - `FALLBACK_ONLY`: uses `SocialSdkFallbackTransport` (Discord OAuth2) exclusively.
+ *  - `AUTO`: tries Direct AIDL first; if bind/handshake fails and Discord OAuth2 is signed in,
+ *    routes cleanly to Discord OAuth2 without touching detection/arbitration/artwork/UI.
  */
 class RoutingPresenceTransport(
     val aidl: DiscordIpcTransport,
@@ -18,16 +18,16 @@ class RoutingPresenceTransport(
     var transportMode: TransportMode = TransportMode.AUTO
 
     @Volatile
-    var activeBackendName: String = "AIDL (IDiscordRpcService)"
+    var activeBackendName: String = "Direct AIDL (IDiscordRpcService)"
         private set
 
     @Volatile
-    private var usingFallback: Boolean = false
+    private var usingOAuth: Boolean = false
 
     private fun current(): PresenceTransport = when (transportMode) {
         TransportMode.AIDL_ONLY -> aidl
         TransportMode.FALLBACK_ONLY -> fallback
-        TransportMode.AUTO -> if (usingFallback && fallback.isSignedIn) fallback else aidl
+        TransportMode.AUTO -> if (usingOAuth && fallback.isSignedIn) fallback else aidl
     }
 
     override val isOpen: Boolean
@@ -62,28 +62,28 @@ class RoutingPresenceTransport(
     override suspend fun sendActivity(appId: Long, payload: PresencePayload): RpcFrameReply? {
         return when (transportMode) {
             TransportMode.AIDL_ONLY -> {
-                usingFallback = false
-                activeBackendName = "AIDL (IDiscordRpcService)"
+                usingOAuth = false
+                activeBackendName = "Direct AIDL (IDiscordRpcService)"
                 aidl.sendActivity(appId, payload)
             }
             TransportMode.FALLBACK_ONLY -> {
-                usingFallback = true
-                activeBackendName = "Social SDK (OAuth2 Fallback)"
+                usingOAuth = true
+                activeBackendName = "Discord OAuth2 (Social SDK)"
                 fallback.sendActivity(appId, payload)
             }
             TransportMode.AUTO -> {
                 val primaryReply = aidl.sendActivity(appId, payload)
                 if (primaryReply != null && primaryReply.ok) {
-                    usingFallback = false
-                    activeBackendName = "AIDL (IDiscordRpcService)"
+                    usingOAuth = false
+                    activeBackendName = "Direct AIDL (IDiscordRpcService)"
                     primaryReply
                 } else if (fallback.isSignedIn) {
-                    usingFallback = true
-                    activeBackendName = "Social SDK (OAuth2 Fallback)"
+                    usingOAuth = true
+                    activeBackendName = "Discord OAuth2 (Social SDK)"
                     fallback.sendActivity(appId, payload)
                 } else {
-                    usingFallback = false
-                    activeBackendName = "AIDL (IDiscordRpcService)"
+                    usingOAuth = false
+                    activeBackendName = "Direct AIDL (IDiscordRpcService)"
                     primaryReply
                 }
             }
@@ -101,12 +101,12 @@ class RoutingPresenceTransport(
         val sdkReply = if (fallback.hasPublishedActivity || fallback.isOpen) {
             fallback.clearActivity(reason, disconnectAfterClear, appIdForReconnect)
         } else null
-        return if (usingFallback) (sdkReply ?: aidlReply) else (aidlReply ?: sdkReply)
+        return if (usingOAuth) (sdkReply ?: aidlReply) else (aidlReply ?: sdkReply)
     }
 
     override suspend fun close(reason: String) {
         aidl.close(reason)
         fallback.close(reason)
-        usingFallback = false
+        usingOAuth = false
     }
 }

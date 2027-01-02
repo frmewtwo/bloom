@@ -766,4 +766,50 @@ class BloomCoreTests {
         assertNotNull(winner)
         assertEquals("spotify:1", winner!!.key)
     }
+
+    @Test
+    fun discordOAuthPkce_generatesS256ChallengeAndFormUrlEncodedPayload() {
+        val pkce = com.frmewtwo.bloom.discord.DiscordOAuthPkce
+        val session = pkce.generateSession()
+        assertTrue(session.codeVerifier.length >= 43)
+        assertEquals(pkce.codeChallengeS256(session.codeVerifier), session.codeChallenge)
+        assertTrue(session.state.isNotBlank())
+
+        val redirect = pkce.redirectUriForAppId(1588226588334620813L)
+        assertEquals("discord-1588226588334620813:/authorize/callback", redirect)
+
+        val authUrl = pkce.buildAuthorizeUrl(appId = 1588226588334620813L, session = session)
+        assertTrue(authUrl.contains("code_challenge_method=S256"))
+        assertTrue(authUrl.contains("state=${session.state}"))
+        assertTrue(authUrl.contains("response_type=code"))
+
+        val form = pkce.buildTokenExchangeForm(
+            appId = 1588226588334620813L,
+            code = "test-code",
+            codeVerifier = session.codeVerifier,
+        )
+        assertEquals("application/x-www-form-urlencoded", form.contentType().toString())
+        val map = (0 until form.size).associate { form.name(it) to form.value(it) }
+        assertEquals("authorization_code", map["grant_type"])
+        assertEquals("test-code", map["code"])
+        assertEquals(session.codeVerifier, map["code_verifier"])
+        assertEquals(redirect, map["redirect_uri"])
+
+        val parsed = pkce.parseTokenResponse(
+            """{"access_token":"tok_abc","refresh_token":"ref_xyz","expires_in":604800}""",
+            nowEpochSec = 1_700_000_000L,
+        )
+        assertNotNull(parsed)
+        assertEquals("tok_abc", parsed!!.accessToken)
+        assertEquals("ref_xyz", parsed.refreshToken)
+        assertEquals(1_700_604_800L, parsed.expiresAtEpochSec)
+    }
+
+    @Test
+    fun transportMode_usesEqualPeerLabelsWithoutFallbackWording() {
+        for (mode in com.frmewtwo.bloom.data.prefs.TransportMode.entries) {
+            assertFalse("Label must not contain Fallback: ${mode.label}", mode.label.contains("fallback", ignoreCase = true))
+            assertFalse("Subtitle must not contain Fallback: ${mode.subtitle}", mode.subtitle.contains("fallback", ignoreCase = true))
+        }
+    }
 }

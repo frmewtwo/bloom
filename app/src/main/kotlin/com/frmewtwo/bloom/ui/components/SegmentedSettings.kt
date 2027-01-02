@@ -1,7 +1,12 @@
 package com.frmewtwo.bloom.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,10 +67,13 @@ fun SegmentedSettingRow(
         )
     },
     onClick: (() -> Unit)? = null,
+    expanded: Boolean = false,
     expandedContent: (@Composable () -> Unit)? = null,
 ) {
     val reducedMotion = rememberReducedMotion()
     val shape = BloomShapeTokens.segmentedItemShape(index, count)
+    val showExpanded = expandedContent != null && (expanded || onClick == null)
+
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -79,9 +87,7 @@ fun SegmentedSettingRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = if (reducedMotion) snap() else BloomMotion.fastSpatialSpring(),
-                ),
+                .animateContentSize(animationSpec = BloomMotion.standardSpatialSpring(reducedMotion)),
         ) {
             Row(
                 modifier = Modifier
@@ -127,14 +133,28 @@ fun SegmentedSettingRow(
                     trailing()
                 }
             }
-            if (expandedContent != null) {
+            AnimatedVisibility(
+                visible = showExpanded,
+                enter = if (reducedMotion) BloomMotion.noEnter else {
+                    expandVertically(
+                        animationSpec = BloomMotion.intSizeSpring(false),
+                        expandFrom = Alignment.Top,
+                    ) + fadeIn(animationSpec = BloomMotion.alphaSpec(false))
+                },
+                exit = if (reducedMotion) BloomMotion.noExit else {
+                    shrinkVertically(
+                        animationSpec = BloomMotion.intSizeSpring(false),
+                        shrinkTowards = Alignment.Top,
+                    ) + fadeOut(animationSpec = BloomMotion.alphaSpec(false))
+                },
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = BloomSpacing.md, end = BloomSpacing.md, bottom = BloomSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(BloomSpacing.sm),
                 ) {
-                    expandedContent()
+                    expandedContent?.invoke()
                 }
             }
         }

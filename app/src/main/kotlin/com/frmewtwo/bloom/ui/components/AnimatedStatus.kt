@@ -109,9 +109,9 @@ fun AnimatedStatusPill(
             AnimatedContent(
                 targetState = meta.label,
                 transitionSpec = {
-                    if (reducedMotion) fadeIn() togetherWith fadeOut()
-                    else (fadeIn() + slideInVertically { it / 3 }) togetherWith
-                        (fadeOut() + slideOutVertically { -it / 3 })
+                    if (reducedMotion) BloomMotion.noEnter togetherWith BloomMotion.noExit
+                    else (fadeIn(BloomMotion.alphaSpec(false)) + slideInVertically(BloomMotion.intOffsetSpring(false)) { it / 3 }) togetherWith
+                        (fadeOut(BloomMotion.alphaSpec(false)) + slideOutVertically(BloomMotion.intOffsetSpring(false)) { -it / 3 })
                 },
                 label = "status_label",
             ) { label ->

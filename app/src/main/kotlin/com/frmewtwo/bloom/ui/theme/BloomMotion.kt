@@ -1,37 +1,58 @@
 package com.frmewtwo.bloom.ui.theme
 
+import android.provider.Settings
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
-import android.provider.Settings
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 
 /**
- * Motion tokens tuned for 120 Hz OLED panels (8.33 ms budget).
- * Springs for spatial/shape/size; smooth restrained transitions for colour/opacity.
+ * M3 Expressive motion tokens tuned for 120 Hz OLED panels.
+ * - Critically damped effects springs (`dampingRatio = 1.0f`) for color, alpha, and elevation.
+ * - Calmer standard spatial springs (`dampingRatio = 0.9f`) for Settings & expandable rows.
+ * - Strict `reducedMotion` support: returns `snap()` / `EnterTransition.None` / `ExitTransition.None`.
  */
 object BloomMotion {
-    fun <T> spatialSpring(): FiniteAnimationSpec<T> =
-        spring(dampingRatio = 0.78f, stiffness = 380f)
+    fun <T> spatialSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<T> =
+        if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 380f)
 
-    fun <T> bouncySpatialSpring(): FiniteAnimationSpec<T> =
-        spring(dampingRatio = 0.64f, stiffness = 340f)
+    fun <T> standardSpatialSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<T> =
+        if (reducedMotion) snap() else spring(dampingRatio = 0.9f, stiffness = 420f)
 
-    fun <T> fastSpatialSpring(): FiniteAnimationSpec<T> =
-        spring(dampingRatio = 0.82f, stiffness = 520f)
+    fun <T> bouncySpatialSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<T> =
+        if (reducedMotion) snap() else spring(dampingRatio = 0.64f, stiffness = 340f)
 
-    fun dpSpring(): FiniteAnimationSpec<Dp> =
-        spring(dampingRatio = 0.78f, stiffness = 400f)
+    fun <T> fastSpatialSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<T> =
+        if (reducedMotion) snap() else spring(dampingRatio = 0.9f, stiffness = 520f)
+
+    fun intSizeSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<IntSize> =
+        if (reducedMotion) snap() else spring(dampingRatio = 0.9f, stiffness = 420f)
+
+    fun intOffsetSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<IntOffset> =
+        if (reducedMotion) snap() else spring(dampingRatio = 0.85f, stiffness = 400f)
+
+    fun dpSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<Dp> =
+        if (reducedMotion) snap() else spring(dampingRatio = 0.85f, stiffness = 400f)
+
+    fun <T> effectsSpring(reducedMotion: Boolean = false): FiniteAnimationSpec<T> =
+        if (reducedMotion) snap() else spring(dampingRatio = 1.0f, stiffness = 500f)
 
     fun colorSpec(reducedMotion: Boolean): FiniteAnimationSpec<Color> =
-        if (reducedMotion) tween(0) else tween(durationMillis = 360)
+        effectsSpring(reducedMotion)
 
     fun alphaSpec(reducedMotion: Boolean): FiniteAnimationSpec<Float> =
-        if (reducedMotion) tween(0) else tween(durationMillis = 220)
+        effectsSpring(reducedMotion)
+
+    val noEnter: EnterTransition = EnterTransition.None
+    val noExit: ExitTransition = ExitTransition.None
 }
 
 @Composable

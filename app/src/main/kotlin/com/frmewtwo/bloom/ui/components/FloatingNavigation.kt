@@ -1,12 +1,7 @@
 package com.frmewtwo.bloom.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,8 +20,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.frmewtwo.bloom.ui.theme.BloomMotion
 import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
@@ -41,7 +38,8 @@ data class FloatingNavItem<T>(
 )
 
 /**
- * Slim floating capsule navigation bar with expanding selected indicator and gesture-safe elevation.
+ * Slim floating capsule navigation bar with stable equal-width slots (zero per-frame weight relayout)
+ * and GPU-composited scale + critically damped color transitions respecting `reducedMotion`.
  */
 @Composable
 fun <T> FloatingNavigationCapsule(
@@ -71,11 +69,6 @@ fun <T> FloatingNavigationCapsule(
         ) {
             items.forEach { item ->
                 val isSelected = item.id == selected
-                val weight by animateFloatAsState(
-                    targetValue = if (isSelected) 1.45f else 1f,
-                    animationSpec = BloomMotion.spatialSpring(),
-                    label = "nav_w_${item.label}",
-                )
                 val bg by animateColorAsState(
                     targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0f),
                     animationSpec = BloomMotion.colorSpec(reducedMotion),
@@ -86,13 +79,18 @@ fun <T> FloatingNavigationCapsule(
                     animationSpec = BloomMotion.colorSpec(reducedMotion),
                     label = "nav_fg_${item.label}",
                 )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (isSelected) 1.08f else 0.96f,
+                    animationSpec = BloomMotion.standardSpatialSpring(reducedMotion),
+                    label = "nav_scale_${item.label}",
+                )
 
                 Surface(
                     color = bg,
                     contentColor = fg,
                     shape = CircleShape,
                     modifier = Modifier
-                        .weight(weight)
+                        .weight(1f)
                         .height(48.dp)
                         .clip(CircleShape)
                         .clickable {
@@ -103,27 +101,28 @@ fun <T> FloatingNavigationCapsule(
                         },
                 ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             imageVector = if (isSelected) item.selectedIcon else item.icon,
                             contentDescription = item.label,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                },
                         )
-                        AnimatedVisibility(
-                            visible = isSelected,
-                            enter = fadeIn() + expandHorizontally(),
-                            exit = fadeOut() + shrinkHorizontally(),
-                        ) {
-                            Text(
-                                text = item.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                modifier = Modifier.padding(start = 7.dp),
-                            )
-                        }
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
                     }
                 }
             }

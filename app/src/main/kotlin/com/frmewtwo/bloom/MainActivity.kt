@@ -1,8 +1,10 @@
 package com.frmewtwo.bloom
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -13,13 +15,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import com.discord.socialsdk.DiscordSocialSdkInit
 import com.frmewtwo.bloom.data.prefs.AppearanceMode
 import com.frmewtwo.bloom.data.prefs.BloomSettings
 import com.frmewtwo.bloom.ui.BloomRoot
 import com.frmewtwo.bloom.ui.theme.BloomTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
 class MainActivity : ComponentActivity() {
+    private val oauthHttpClient by lazy { OkHttpClient() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -33,6 +41,8 @@ class MainActivity : ComponentActivity() {
         }
 
         val app = application as BloomApp
+        handleOAuthIntent(intent, app)
+
         setContent {
             val loadedSettings by app.preferences.settings.collectAsState(initial = null)
             val settings = loadedSettings ?: BloomSettings()
@@ -66,8 +76,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthIntent(intent, application as BloomApp)
+    }
+
     override fun onResume() {
         super.onResume()
         runCatching { DiscordSocialSdkInit.setEngineActivity(this) }
+    }
+
+    private fun handleOAuthIntent(intent: Intent?, app: BloomApp) {
+        val data = intent?.data ?: return
+        val scheme = data.scheme.orEmpty()
+        if (!scheme.startsWith("discord-") || data.path != "/authorize/callback") return
+        val code = data.getQueryParameter("code")?.takeIf { it.isNotBlank() } ?: return
+        val state = data.getQueryParameter("state").orEmpty()
+        lifecycleScope.launch {
+            val appId = app.preferences.settings.first().discordAppId
+            val result = app.discordTransport.fallback.handleOAuthCallback(
+                appId = appId,
+                code = code,
+                returnedState = state,
+                preferences = app.preferences,
+                httpClient = oauthHttpClient,
+            )
+            result.onSuccess {
+                Toast.makeText(this@MainActivity, "Discord OAuth2 connected", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    this@MainActivity,
+                    "Discord OAuth2 failed: ${err.message ?: "unknown error"}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
     }
 }

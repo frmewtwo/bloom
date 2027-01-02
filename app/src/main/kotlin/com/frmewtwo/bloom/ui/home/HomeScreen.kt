@@ -1,8 +1,6 @@
 package com.frmewtwo.bloom.ui.home
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -67,7 +64,6 @@ import com.frmewtwo.bloom.engine.LocalActivityStats
 import com.frmewtwo.bloom.ui.components.ActivityPreviewCard
 import com.frmewtwo.bloom.ui.components.BloomHeader
 import com.frmewtwo.bloom.ui.components.ConnectedModeSelector
-import com.frmewtwo.bloom.ui.components.ExpressiveCard
 import com.frmewtwo.bloom.ui.components.PresenceOverviewCard
 import com.frmewtwo.bloom.ui.theme.BloomMotion
 import com.frmewtwo.bloom.ui.theme.BloomShapeTokens
@@ -82,13 +78,11 @@ fun HomeScreen(
     usageGranted: Boolean,
     nlsGranted: Boolean,
     privacyMode: Boolean,
-    uploadYouTubeCoverArt: Boolean,
     artworkDynamicPalette: Boolean,
     recents: List<RecentActivityEntity>,
     onSelectMode: (RpcMode) -> Unit,
     onStopAll: () -> Unit,
     onTogglePrivacyMode: (Boolean) -> Unit,
-    onSetUploadYouTubeCoverArt: (Boolean) -> Unit,
     onOpenCustomStudio: () -> Unit,
     onOpenSettings: () -> Unit,
     onRecentClick: (RecentActivityEntity) -> Unit,
@@ -96,7 +90,6 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val haptics = rememberBloomHaptics()
-    val reducedMotion = rememberReducedMotion()
     val sem = LocalBloomSemanticColors.current
     var showStatsSheet by remember { mutableStateOf(false) }
 
@@ -270,57 +263,28 @@ fun HomeScreen(
             }
         }
 
-        // Media cover art upload toggle surfaced directly when Media mode is active
-        if (state.mode == RpcMode.MEDIA) {
+        // Permission chips shown only when at least one required permission is missing
+        if (!usageGranted || !nlsGranted) {
             item {
-                ExpressiveCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = BloomSpacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text("Upload YouTube / local cover art", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "Music uses iTunes & Deezer first. Video thumbnails upload to bloom-api (256px JPEG, 24h TTL).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = uploadYouTubeCoverArt,
-                            onCheckedChange = onSetUploadYouTubeCoverArt,
-                        )
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(BloomSpacing.xs),
+                ) {
+                    HealthMiniChip(
+                        label = "Usage Access",
+                        ready = usageGranted,
+                        icon = Icons.Rounded.QueryStats,
+                        onClick = onOpenSettings,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HealthMiniChip(
+                        label = "Notifications",
+                        ready = nlsGranted,
+                        icon = Icons.Rounded.NotificationsActive,
+                        onClick = onOpenSettings,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-            }
-        }
-
-        // Real backend health indicators (permissions only — driven by real OS grant state)
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(BloomSpacing.xs),
-            ) {
-                HealthMiniChip(
-                    label = "Usage Access",
-                    ready = usageGranted,
-                    icon = Icons.Rounded.QueryStats,
-                    onClick = onOpenSettings,
-                    modifier = Modifier.weight(1f),
-                )
-                HealthMiniChip(
-                    label = "Notifications",
-                    ready = nlsGranted,
-                    icon = Icons.Rounded.NotificationsActive,
-                    onClick = onOpenSettings,
-                    modifier = Modifier.weight(1f),
-                )
             }
         }
 

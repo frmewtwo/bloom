@@ -39,21 +39,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Bloom">
 
-        <!-- Discord Social SDK OAuth2 PKCE callback receiver (fallback transport only) -->
+        <!-- Discord Social SDK OAuth2 activity (kept for SDK compatibility) -->
         <activity
             android:name="com.discord.socialsdk.AuthenticationActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="discord-1588226588334620813"
-                    android:path="/authorize/callback" />
-            </intent-filter>
-        </activity>
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name=".MainActivity"
@@ -63,6 +54,14 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="discord-1588226588334620813"
+                    android:path="/authorize/callback" />
             </intent-filter>
         </activity>
 

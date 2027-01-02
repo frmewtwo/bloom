@@ -27,19 +27,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.frmewtwo.bloom.data.prefs.RpcMode
 import com.frmewtwo.bloom.ui.theme.BloomMotion
-import com.frmewtwo.bloom.ui.theme.BloomShapeTokens
 import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
 import com.frmewtwo.bloom.ui.theme.rememberBloomHaptics
 import com.frmewtwo.bloom.ui.theme.rememberReducedMotion
 
 /**
- * Connected expressive 3-way Detection Mode selector (Media / Apps / Custom — NO Auto mode).
- * The selected segment smoothly morphs width, shape, tonal fill, icon, and label emphasis.
+ * Connected expressive 3-way Detection Mode selector (Media / Apps / Custom).
+ * Uses stable equal-width slots (zero per-frame weight relayout) with smooth corner morphing,
+ * GPU-composited scale, and critically damped tonal fill transitions.
  */
 @Composable
 fun ConnectedModeSelector(
@@ -64,19 +65,13 @@ fun ConnectedModeSelector(
     ) {
         items.forEachIndexed { idx, (mode, label, icon) ->
             val selected = mode == activeMode
-            val targetWeight = if (selected) 1.32f else 1f
-            val weight by animateFloatAsState(
-                targetValue = targetWeight,
-                animationSpec = BloomMotion.spatialSpring(),
-                label = "mode_weight_${mode.name}",
-            )
             val cornerStart by animateDpAsState(
                 targetValue = when {
                     selected -> 26.dp
                     idx == 0 -> 20.dp
                     else -> 8.dp
                 },
-                animationSpec = BloomMotion.dpSpring(),
+                animationSpec = BloomMotion.dpSpring(reducedMotion),
                 label = "mode_cs_${mode.name}",
             )
             val cornerEnd by animateDpAsState(
@@ -85,7 +80,7 @@ fun ConnectedModeSelector(
                     idx == items.lastIndex -> 20.dp
                     else -> 8.dp
                 },
-                animationSpec = BloomMotion.dpSpring(),
+                animationSpec = BloomMotion.dpSpring(reducedMotion),
                 label = "mode_ce_${mode.name}",
             )
             val selectedContainer = when (mode) {
@@ -108,6 +103,11 @@ fun ConnectedModeSelector(
                 animationSpec = BloomMotion.colorSpec(reducedMotion),
                 label = "mode_fg_${mode.name}",
             )
+            val iconScale by animateFloatAsState(
+                targetValue = if (selected) 1.08f else 0.96f,
+                animationSpec = BloomMotion.standardSpatialSpring(reducedMotion),
+                label = "mode_scale_${mode.name}",
+            )
             val shape = RoundedCornerShape(
                 topStart = cornerStart,
                 bottomStart = cornerStart,
@@ -124,7 +124,7 @@ fun ConnectedModeSelector(
                     color = if (selected) selectedContent.copy(alpha = 0.45f) else sem.subtleBorder,
                 ),
                 modifier = Modifier
-                    .weight(weight)
+                    .weight(1f)
                     .height(54.dp)
                     .clip(shape)
                     .clickable {
@@ -140,7 +140,12 @@ fun ConnectedModeSelector(
                     Icon(
                         imageVector = icon,
                         contentDescription = label,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            },
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -148,6 +153,7 @@ fun ConnectedModeSelector(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

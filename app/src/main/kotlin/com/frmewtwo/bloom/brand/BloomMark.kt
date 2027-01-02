@@ -12,7 +12,9 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 enum class BloomPresence { Idle, Connecting, Connected, Paused, Disconnected, Error }
 
@@ -74,21 +76,36 @@ fun BloomMark(
             breathe.snapTo(targetScale)
             return@LaunchedEffect
         }
-        angle.animateTo(targetAngle, spring(dampingRatio = 0.76f, stiffness = 340f))
-        breathe.animateTo(targetScale, spring(dampingRatio = 0.78f, stiffness = 340f))
-        // Gentle slow breathing morph ONLY while actively connecting
-        if (state == BloomPresence.Connecting && !pressed) {
-            var dir = 1f
-            while (isActive) {
-                breathe.animateTo(
-                    if (dir > 0f) 1.05f else 0.94f,
-                    tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                )
-                angle.animateTo(
-                    if (dir > 0f) 10f else -4f,
-                    tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                )
-                dir = -dir
+        kotlinx.coroutines.coroutineScope {
+            val angleJob = launch {
+                angle.animateTo(targetAngle, spring(dampingRatio = 0.85f, stiffness = 360f))
+            }
+            val breatheJob = launch {
+                breathe.animateTo(targetScale, spring(dampingRatio = 0.85f, stiffness = 360f))
+            }
+            angleJob.join()
+            breatheJob.join()
+
+            // Concurrent gentle breathing + tilt loop ONLY while actively connecting
+            if (state == BloomPresence.Connecting && !pressed) {
+                var dir = 1f
+                while (isActive) {
+                    val b = launch {
+                        breathe.animateTo(
+                            if (dir > 0f) 1.04f else 0.94f,
+                            tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                        )
+                    }
+                    val a = launch {
+                        angle.animateTo(
+                            if (dir > 0f) 10f else -4f,
+                            tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                        )
+                    }
+                    b.join()
+                    a.join()
+                    dir = -dir
+                }
             }
         }
     }
@@ -111,10 +128,12 @@ fun BloomMark(
     val reusablePath = remember { Path() }
 
     Canvas(modifier.semantics { contentDescription = description }) {
-        val side = size.minDimension * breathe.value
+        val isCompact = size.minDimension <= 20.dp.toPx()
+        val scale = if (isCompact) breathe.value.coerceAtMost(1.0f) else breathe.value
+        val side = size.minDimension * scale
         val dx = (size.width - side) / 2f
         val dy = (size.height - side) / 2f
-        val t = fraction.value.coerceIn(0f, 1.18f)
+        val t = if (isCompact) fraction.value.coerceIn(0f, 1.0f) else fraction.value.coerceIn(0f, 1.12f)
         fun v(i: Int) = from[i] + (to[i] - from[i]) * t
         fun x(i: Int) = dx + v(i) * side
         fun y(i: Int) = dy + v(i + 1) * side

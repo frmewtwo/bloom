@@ -109,7 +109,7 @@ fun BloomRoot(
 
     BackHandler(enabled = !showOnboarding && (route !is BloomRoute.Tab || activeTab != BloomTab.HOME)) {
         route = when (route) {
-            BloomRoute.Appearance -> BloomRoute.Tab(BloomTab.SETTINGS)
+            BloomRoute.Appearance, BloomRoute.AdvancedDiagnostics -> BloomRoute.Tab(BloomTab.SETTINGS)
             BloomRoute.CustomStudio -> BloomRoute.Tab(BloomTab.HOME)
             is BloomRoute.Tab -> BloomRoute.Tab(BloomTab.HOME)
         }
@@ -136,11 +136,11 @@ fun BloomRoot(
                         val isOverlayPush = targetState !is BloomRoute.Tab && initialState is BloomRoute.Tab
                         val isOverlayPop = targetState is BloomRoute.Tab && initialState !is BloomRoute.Tab
                         when {
-                            reducedMotion -> fadeIn(BloomMotion.alphaSpec(true)) togetherWith fadeOut(BloomMotion.alphaSpec(true))
-                            isOverlayPush -> (fadeIn(BloomMotion.alphaSpec(false)) + slideInHorizontally(BloomMotion.spatialSpring()) { it / 6 }) togetherWith
+                            reducedMotion -> BloomMotion.noEnter togetherWith BloomMotion.noExit
+                            isOverlayPush -> (fadeIn(BloomMotion.alphaSpec(false)) + slideInHorizontally(BloomMotion.intOffsetSpring(false)) { it / 6 }) togetherWith
                                 fadeOut(BloomMotion.alphaSpec(false))
                             isOverlayPop -> fadeIn(BloomMotion.alphaSpec(false)) togetherWith
-                                (fadeOut(BloomMotion.alphaSpec(false)) + slideOutHorizontally(BloomMotion.spatialSpring()) { it / 6 })
+                                (fadeOut(BloomMotion.alphaSpec(false)) + slideOutHorizontally(BloomMotion.intOffsetSpring(false)) { it / 6 })
                             else -> fadeIn(BloomMotion.alphaSpec(false)) togetherWith fadeOut(BloomMotion.alphaSpec(false))
                         }
                     },
@@ -181,22 +181,36 @@ fun BloomRoot(
                             onSetArtworkPalette = { scope.launch { app.preferences.setArtworkDynamicPalette(it) } },
                         )
 
+                        BloomRoute.AdvancedDiagnostics -> com.frmewtwo.bloom.ui.settings.AdvancedDiagnosticsScreen(
+                            settings = settings,
+                            usageGranted = usageGranted,
+                            a11yConnected = a11yConnected,
+                            nlsGranted = nlsGranted,
+                            nlsConnected = nlsConnected,
+                            diagnostics = state.diagnostics,
+                            apiClient = app.apiClient,
+                            discordTransport = app.discordTransport,
+                            onBack = { route = BloomRoute.Tab(BloomTab.SETTINGS) },
+                            onSetDiscordAppId = { scope.launch { app.preferences.setDiscordAppId(it) } },
+                            onSetUsagePollMs = { scope.launch { app.preferences.setUsagePollIntervalMs(it) } },
+                            onSetLauncherGraceMs = { scope.launch { app.preferences.setLauncherGraceHoldMs(it) } },
+                            onSetPausedMediaTimeoutSec = { scope.launch { app.preferences.setPausedMediaTimeoutSec(it) } },
+                            onSaveApiConfig = { url, key -> scope.launch { app.preferences.setBloomApiConfig(url, key) } },
+                            onClearArtworkCache = { app.artworkPipeline.clearCaches() },
+                        )
+
                         is BloomRoute.Tab -> when (current.tab) {
                             BloomTab.HOME -> HomeScreen(
                                 state = state,
                                 usageGranted = usageGranted,
                                 nlsGranted = nlsGranted,
                                 privacyMode = settings.privacyMode,
-                                uploadYouTubeCoverArt = settings.uploadYouTubeCoverArt,
                                 artworkDynamicPalette = settings.artworkDynamicPalette,
                                 recents = recents,
                                 onSelectMode = { mode -> BloomService.setMode(context, mode) },
                                 onStopAll = { BloomService.pause(context) },
                                 onTogglePrivacyMode = { enabled ->
                                     scope.launch { app.preferences.setPrivacyMode(enabled) }
-                                },
-                                onSetUploadYouTubeCoverArt = { enabled ->
-                                    scope.launch { app.preferences.setUploadYouTubeCoverArt(enabled) }
                                 },
                                 onOpenCustomStudio = { route = BloomRoute.CustomStudio },
                                 onOpenSettings = { route = BloomRoute.Tab(BloomTab.SETTINGS) },
@@ -227,31 +241,25 @@ fun BloomRoot(
                                 connectionState = state.connectionState,
                                 settings = settings,
                                 usageGranted = usageGranted,
-                                a11yConnected = a11yConnected,
                                 nlsGranted = nlsGranted,
                                 nlsConnected = nlsConnected,
                                 diagnostics = state.diagnostics,
-                                apiClient = app.apiClient,
+                                preferences = app.preferences,
                                 discordTransport = app.discordTransport,
                                 onOpenAppearance = { route = BloomRoute.Appearance },
+                                onOpenAdvancedDiagnostics = { route = BloomRoute.AdvancedDiagnostics },
                                 onReplayOnboarding = { replayingOnboarding = true },
-                                onSetDiscordAppId = { scope.launch { app.preferences.setDiscordAppId(it) } },
                                 onSetTransportMode = { scope.launch { app.preferences.setTransportMode(it) } },
                                 onSetPrivacyMode = { scope.launch { app.preferences.setPrivacyMode(it) } },
                                 onSetInstantClear = { scope.launch { app.preferences.setInstantClear(it) } },
                                 onSetSourcePriorityOrder = { scope.launch { app.preferences.setSourcePriorityOrder(it) } },
-                                onSetUsagePollMs = { scope.launch { app.preferences.setUsagePollIntervalMs(it) } },
-                                onSetLauncherGraceMs = { scope.launch { app.preferences.setLauncherGraceHoldMs(it) } },
                                 onSetDefaultStatusDisplay = { scope.launch { app.preferences.setDefaultStatusDisplayMode(it) } },
                                 onSetShowElapsed = { scope.launch { app.preferences.setShowElapsedTimestamps(it) } },
                                 onSetShowProgressBar = { scope.launch { app.preferences.setShowMediaProgressBar(it) } },
                                 onSetShowAppBadgeOnMedia = { scope.launch { app.preferences.setShowAppBadgeOnMedia(it) } },
                                 onSetShowPausedMedia = { scope.launch { app.preferences.setShowPausedMedia(it) } },
-                                onSetPausedMediaTimeoutSec = { scope.launch { app.preferences.setPausedMediaTimeoutSec(it) } },
                                 onSetPauseOnScreenOff = { scope.launch { app.preferences.setPauseOnScreenOff(it) } },
                                 onSetUploadYouTubeCoverArt = { scope.launch { app.preferences.setUploadYouTubeCoverArt(it) } },
-                                onSaveApiConfig = { url, key -> scope.launch { app.preferences.setBloomApiConfig(url, key) } },
-                                onClearArtworkCache = { app.artworkPipeline.clearCaches() },
                             )
                         }
                     }
