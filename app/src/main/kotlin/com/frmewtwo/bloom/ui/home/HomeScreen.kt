@@ -119,9 +119,7 @@ fun HomeScreen(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .animateContentSize(animationSpec = if (reducedMotion) snap() else BloomMotion.bouncySpatialSpring()),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = BloomSpacing.ScreenHorizontal,
             end = BloomSpacing.ScreenHorizontal,

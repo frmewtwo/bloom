@@ -1,8 +1,11 @@
 # Discord AIDL Binder interfaces & Social SDK OAuth2 JNI classes
 -keep class com.discord.socialsdk.** { *; }
+-keep class com.discord.org.webrtc.** { *; }
+-keep class com.frmewtwo.bloom.discord.DiscordBridge { *; }
 
-# Keep NotificationListenerService for Android binder rebind
+# Keep Android system services for binder rebind & Quick Settings tile
 -keep public class com.frmewtwo.bloom.engine.BloomNotificationListener { *; }
+-keep public class com.frmewtwo.bloom.engine.BloomTileService { *; }
 
 # Kotlinx Serialization
 -keepattributes *Annotation*, InnerClasses
@@ -23,5 +26,6 @@
 
 # Room
 -keep class * extends androidx.room.RoomDatabase
+-keep class * extends androidx.room.migration.Migration
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**

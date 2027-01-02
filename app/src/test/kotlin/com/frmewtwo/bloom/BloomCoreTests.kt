@@ -618,14 +618,39 @@ class BloomCoreTests {
     }
 
     @Test
-    fun roomMigration2To3_usesSafeAlterTableStatementsAndDefaults() {
+    fun roomMigration2To3_usesSafeAlterTableStatementsAndMatchesEntityDefaults() {
         val stmts = com.frmewtwo.bloom.data.db.BloomDatabase.MIGRATION_2_3_STATEMENTS
         assertEquals(4, stmts.size)
         assertTrue(stmts.all { it.startsWith("ALTER TABLE app_overrides ADD COLUMN ") })
-        assertTrue(stmts.any { it.contains("privacyMode INTEGER NOT NULL DEFAULT 0") })
-        assertTrue(stmts.any { it.contains("showArtwork INTEGER NOT NULL DEFAULT 1") })
-        assertTrue(stmts.any { it.contains("showTimestamps INTEGER NOT NULL DEFAULT 1") })
-        assertTrue(stmts.any { it.contains("priority INTEGER NOT NULL DEFAULT 0") })
+
+        val expectedDefaults = mapOf(
+            "privacyMode" to "0",
+            "showArtwork" to "1",
+            "showTimestamps" to "1",
+            "priority" to "0",
+        )
+        for ((fieldName, expectedDefault) in expectedDefaults) {
+            assertTrue(
+                "Missing MIGRATION_2_3 default for $fieldName",
+                stmts.any { it.contains("ADD COLUMN $fieldName INTEGER NOT NULL DEFAULT $expectedDefault") },
+            )
+        }
+
+        // Verify KSP-generated Room TableInfo matches SQL DEFAULT values exactly (avoids Room 2.7 validation crash)
+        val generatedImpl = listOf(
+            java.io.File("build/generated/ksp/debug/kotlin/com/frmewtwo/bloom/data/db/BloomDatabase_Impl.kt"),
+            java.io.File("build/generated/ksp/minified/kotlin/com/frmewtwo/bloom/data/db/BloomDatabase_Impl.kt"),
+            java.io.File("app/build/generated/ksp/debug/kotlin/com/frmewtwo/bloom/data/db/BloomDatabase_Impl.kt"),
+        ).firstOrNull { it.exists() }
+        assertNotNull("Expected KSP-generated BloomDatabase_Impl.kt to exist", generatedImpl)
+        val collapsed = generatedImpl!!.readText().replace(Regex("""\s+"""), " ")
+        for ((fieldName, expectedDefault) in expectedDefaults) {
+            val expectedSnippet = "TableInfo.Column(\"$fieldName\", \"INTEGER\", true, 0, \"$expectedDefault\", TableInfo.CREATED_FROM_ENTITY)"
+            assertTrue(
+                "KSP TableInfo for $fieldName did not match default \"$expectedDefault\" in ${generatedImpl.path}",
+                collapsed.contains(expectedSnippet),
+            )
+        }
 
         val ov = com.frmewtwo.bloom.data.db.AppOverrideEntity(packageName = "com.spotify.music")
         assertFalse(ov.privacyMode)

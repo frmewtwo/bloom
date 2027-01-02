@@ -70,6 +70,13 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+        create("minified") {
+            initWith(getByName("release"))
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release", "debug")
+        }
         debug {
             isMinifyEnabled = false
         }

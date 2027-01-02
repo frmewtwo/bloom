@@ -218,9 +218,6 @@ fun AppsScreen(
                 bottom = navBarBottom + BloomSpacing.NavBottomClearance,
             ),
             verticalArrangement = Arrangement.spacedBy(BloomSpacing.SegmentedGap),
-            modifier = Modifier.animateContentSize(
-                animationSpec = if (reducedMotion) snap() else BloomMotion.spatialSpring(),
-            ),
         ) {
             if (enabledApps.isNotEmpty() && filter != AppFilter.HIDDEN) {
                 item(key = "hdr_enabled") {

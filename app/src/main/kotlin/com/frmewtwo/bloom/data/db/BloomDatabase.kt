@@ -1,6 +1,7 @@
 package com.frmewtwo.bloom.data.db
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -34,9 +35,13 @@ data class AppOverrideEntity(
     val statusDisplayOverride: Int? = null,
     val largeImageOverride: String? = null,
     val smallImageOverride: String? = null,
+    @ColumnInfo(defaultValue = "0")
     val privacyMode: Boolean = false,
+    @ColumnInfo(defaultValue = "1")
     val showArtwork: Boolean = true,
+    @ColumnInfo(defaultValue = "1")
     val showTimestamps: Boolean = true,
+    @ColumnInfo(defaultValue = "0")
     val priority: Int = 0,
 )
 
