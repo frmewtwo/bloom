@@ -138,13 +138,19 @@ class BloomService : Service() {
 
         settingsJob = serviceScope.launch {
             latestSettings = app.preferences.settings.first()
+            app.discordTransport.transportMode = latestSettings.transportMode
+            runCatching { app.database.artworkCacheDao().pruneExpired(System.currentTimeMillis()) }
             app.preferences.settings.collect { settings ->
                 latestSettings = settings
+                app.discordTransport.transportMode = settings.transportMode
             }
         }
 
         statusJob = serviceScope.launch {
             while (isActive) {
+                if (latestSettings.transportMode != com.frmewtwo.bloom.data.prefs.TransportMode.AIDL_ONLY) {
+                    app.discordTransport.fallback.pumpCallbacksAndSyncToken()
+                }
                 syncDiagnostics()
                 delay(500L)
             }
@@ -252,7 +258,15 @@ class BloomService : Service() {
                 val settings = latestSettings
                 val events = synchronized(activeMediaLock) { activeMediaSnapshot } +
                     EngineBus.notificationMedia.value.values
-                val rawWinner = arbitrator.selectWinner(events.map { it.candidate }, nowElapsed)
+                val priorities = runCatching {
+                    app.database.appOverrideDao().observeAll().first()
+                        .associate { it.packageName to it.priority }
+                }.getOrDefault(emptyMap())
+                val rawWinner = arbitrator.selectWinner(
+                    candidates = events.map { it.candidate },
+                    nowElapsedMs = nowElapsed,
+                    packagePriorities = priorities,
+                )
                 val isMediaActive = rawWinner?.playbackState == MediaPlaybackStates.STATE_PLAYING ||
                     rawWinner?.playbackState == MediaPlaybackStates.STATE_BUFFERING
 
@@ -260,7 +274,7 @@ class BloomService : Service() {
                     if (isMediaActive) {
                         pausedSinceMs = -1L
                         events.firstOrNull { it.candidate.key == rawWinner.key }
-                    } else if (settings.showPausedMedia && rawWinner.playbackState == MediaPlaybackStates.STATE_PAUSED) {
+                    } else if (!settings.instantClear && settings.showPausedMedia && rawWinner.playbackState == MediaPlaybackStates.STATE_PAUSED) {
                         if (pausedSinceMs < 0L) pausedSinceMs = nowElapsed
                         if ((nowElapsed - pausedSinceMs) / 1000L <= settings.pausedMediaTimeoutSec) {
                             events.firstOrNull { it.candidate.key == rawWinner.key }
@@ -279,13 +293,14 @@ class BloomService : Service() {
                     }
                 } else {
                     dispatcher.clearKeepOpen("waiting_for_media", settings.discordAppId)
+                    val nlsOk = BloomNotificationListener.hasNotificationListenerAccess(this@BloomService)
                     RpcCoordinator.updateState {
                         if (it.generation == generation) {
                             it.copy(
                                 hasLiveActivity = false,
                                 isPlaybackActive = false,
                                 title = "Waiting for media",
-                                subtitle = if (EngineBus.nlsConnected.value) {
+                                subtitle = if (EngineBus.nlsConnected.value || nlsOk) {
                                     "Play LastWave, Spotify, YouTube, or any player"
                                 } else {
                                     "Enable Notification Access for media"
@@ -467,7 +482,7 @@ class BloomService : Service() {
         val a11yCollector = launch {
             EngineBus.foregroundCandidate.collect { pkg ->
                 if (!screenInteractive && latestSettings.pauseOnScreenOff) return@collect
-                debounce.launcherGraceHoldMs = latestSettings.launcherGraceHoldMs
+                debounce.launcherGraceHoldMs = if (latestSettings.instantClear) 0L else latestSettings.launcherGraceHoldMs
                 debounce.onCandidate(pkg, SystemClock.elapsedRealtime(), dynamicIgnored, dynamicLaunchers)
             }
         }
@@ -477,7 +492,7 @@ class BloomService : Service() {
             while (isActive) {
                 val now = SystemClock.elapsedRealtime()
                 val settings = latestSettings
-                debounce.launcherGraceHoldMs = settings.launcherGraceHoldMs
+                debounce.launcherGraceHoldMs = if (settings.instantClear) 0L else settings.launcherGraceHoldMs
 
                 if (!screenInteractive && settings.pauseOnScreenOff) {
                     delay(1_000L)
@@ -616,7 +631,7 @@ class BloomService : Service() {
             TimestampMode.CUSTOM -> c.customStartEpochSec to c.customEndEpochSec
             TimestampMode.OFF -> 0L to 0L
         }
-        return PresencePayload(
+        val payload = PresencePayload(
             name = c.name.ifBlank { "Bloom" },
             verb = c.verb,
             statusDisplayMode = c.statusDisplayMode,
@@ -637,6 +652,7 @@ class BloomService : Service() {
             sourcePackage = packageName,
             sourceLabel = "Custom",
         )
+        return if (settings.privacyMode) ActivityFormatter.applyPrivacyMode(payload) else payload
     }
 
     private suspend fun buildAppPayload(
@@ -657,7 +673,10 @@ class BloomService : Service() {
             ?: Categorizer.categorizePackage(packageManager, pkg)
         val statusDisplay = override?.statusDisplayOverride?.let { StatusDisplayMode.fromSdkValue(it) }
             ?: settings.defaultStatusDisplayMode
-        val startSec = if (settings.showElapsedTimestamps) sessionStartSec else 0L
+        val showTs = settings.showElapsedTimestamps && (override?.showTimestamps ?: true)
+        val showArt = override?.showArtwork ?: true
+        val privateMode = settings.privacyMode || (override?.privacyMode == true)
+        val startSec = if (showTs) sessionStartSec else 0L
 
         val name = override?.customName?.takeIf { it.isNotBlank() }
             ?.let { TemplateExpander.expand(it, app = appLabel) } ?: appLabel
@@ -666,36 +685,55 @@ class BloomService : Service() {
         val details = override?.customDetails?.takeIf { it.isNotBlank() }
             ?.let { TemplateExpander.expand(it, app = appLabel) } ?: "On Android"
 
+        if (privateMode) {
+            return ActivityFormatter.applyPrivacyMode(
+                PresencePayload(
+                    name = name,
+                    verb = verb,
+                    statusDisplayMode = statusDisplay,
+                    details = title,
+                    state = details,
+                    sourcePackage = pkg,
+                    sourceLabel = appLabel,
+                ),
+            )
+        }
+
         val customLarge = PresenceValidator.sanitizeImageUrl(override?.largeImageOverride)
         val customSmall = PresenceValidator.sanitizeImageUrl(override?.smallImageOverride)
-        val iconUrl = customLarge.ifEmpty {
-            app.artworkPipeline.peekL1AppIcon(pkg) ?: app.artworkPipeline.resolveAppIcon(
-                packageName = pkg,
-                apiBaseUrl = settings.bloomApiUrl,
-                apiKey = settings.bloomApiKey,
-                onLateReady = { lateUrl ->
-                    serviceScope.launch {
-                        dispatchIfActive(
-                            generation,
-                            RpcMode.APPS,
-                            PresencePayload(
-                                name = name, verb = verb, statusDisplayMode = statusDisplay,
-                                details = title, state = details,
-                                largeImageUrl = lateUrl, largeText = appLabel,
-                                smallImageUrl = customSmall, smallText = if (customSmall.isNotEmpty()) appLabel else "",
-                                startEpochSec = startSec, sourcePackage = pkg, sourceLabel = appLabel,
-                            ),
-                        )
-                    }
-                },
-            ).orEmpty()
+        val iconUrl = if (!showArt) {
+            ""
+        } else {
+            customLarge.ifEmpty {
+                app.artworkPipeline.peekL1AppIcon(pkg) ?: app.artworkPipeline.resolveAppIcon(
+                    packageName = pkg,
+                    apiBaseUrl = settings.bloomApiUrl,
+                    apiKey = settings.bloomApiKey,
+                    onLateReady = { lateUrl ->
+                        serviceScope.launch {
+                            dispatchIfActive(
+                                generation,
+                                RpcMode.APPS,
+                                PresencePayload(
+                                    name = name, verb = verb, statusDisplayMode = statusDisplay,
+                                    details = title, state = details,
+                                    largeImageUrl = lateUrl, largeText = appLabel,
+                                    smallImageUrl = customSmall, smallText = if (customSmall.isNotEmpty()) appLabel else "",
+                                    startEpochSec = startSec, sourcePackage = pkg, sourceLabel = appLabel,
+                                ),
+                            )
+                        }
+                    },
+                ).orEmpty()
+            }
         }
 
         return PresencePayload(
             name = name, verb = verb, statusDisplayMode = statusDisplay,
             details = title, state = details,
             largeImageUrl = iconUrl, largeText = appLabel,
-            smallImageUrl = customSmall, smallText = if (customSmall.isNotEmpty()) appLabel else "",
+            smallImageUrl = if (showArt) customSmall else "",
+            smallText = if (showArt && customSmall.isNotEmpty()) appLabel else "",
             startEpochSec = startSec, sourcePackage = pkg, sourceLabel = appLabel,
         )
     }
@@ -727,66 +765,101 @@ class BloomService : Service() {
         val statusDisplay = override?.statusDisplayOverride?.let { StatusDisplayMode.fromSdkValue(it) }
             ?: settings.defaultStatusDisplayMode
 
-        val rawTs = arbitrator.computeTimestamps(c, nowWallMs, nowElapsedMs)
-        val startSec = if (settings.showElapsedTimestamps) rawTs?.startEpochSec ?: 0L else 0L
-        val endSec = if (settings.showMediaProgressBar && settings.showElapsedTimestamps) rawTs?.endEpochSec ?: 0L else 0L
+        val privateMode = settings.privacyMode || (override?.privacyMode == true)
+        val showArt = override?.showArtwork ?: true
+        val showTs = settings.showElapsedTimestamps && (override?.showTimestamps ?: true)
+        val isLive = ActivityFormatter.isLiveStream(c.durationMs, c.title, c.artist)
+        val isPlaying = c.playbackState == MediaPlaybackStates.STATE_PLAYING
+        val statusText = ActivityFormatter.resolvePlaybackStatusLabel(isLive = isLive, isPlaying = isPlaying)
+        val formattedTitle = ActivityFormatter.formatEpisodeTitle(c.title)
 
         val name = override?.customName?.takeIf { it.isNotBlank() }
-            ?.let { TemplateExpander.expand(it, appLabel, c.title, c.artist, c.album) } ?: appLabel
+            ?.let { TemplateExpander.expand(it, appLabel, formattedTitle, c.artist, c.album) } ?: appLabel
+
+        if (privateMode) {
+            return ActivityFormatter.applyPrivacyMode(
+                PresencePayload(
+                    name = name,
+                    verb = verb,
+                    statusDisplayMode = statusDisplay,
+                    details = formattedTitle,
+                    state = c.artist,
+                    sourcePackage = c.packageName,
+                    sourceLabel = appLabel,
+                ),
+            )
+        }
+
+        val rawTs = arbitrator.computeTimestamps(c, nowWallMs, nowElapsedMs)
+        val startSec = if (showTs) {
+            rawTs?.startEpochSec ?: if (isLive && isPlaying) nowWallMs / 1000L else 0L
+        } else 0L
+        val endSec = if (!isLive && settings.showMediaProgressBar && showTs) rawTs?.endEpochSec ?: 0L else 0L
+
         val details = override?.customTitle?.takeIf { it.isNotBlank() }
-            ?.let { TemplateExpander.expand(it, appLabel, c.title, c.artist, c.album) } ?: c.title
+            ?.let { TemplateExpander.expand(it, appLabel, formattedTitle, c.artist, c.album) } ?: formattedTitle
         val state = override?.customDetails?.takeIf { it.isNotBlank() }
-            ?.let { TemplateExpander.expand(it, appLabel, c.title, c.artist, c.album) }
+            ?.let { TemplateExpander.expand(it, appLabel, formattedTitle, c.artist, c.album) }
             ?: c.artist.ifBlank { c.album.ifBlank { appLabel } }
 
         val customLarge = PresenceValidator.sanitizeImageUrl(override?.largeImageOverride)
         val customSmall = PresenceValidator.sanitizeImageUrl(override?.smallImageOverride)
-        val appIconSmall = customSmall.ifEmpty {
-            if (settings.showAppBadgeOnMedia) {
-                app.artworkPipeline.peekL1AppIcon(c.packageName)
-                    ?: app.artworkPipeline.getCachedAppIcon(c.packageName).orEmpty()
-            } else ""
+        val appIconSmall = if (!showArt) {
+            ""
+        } else {
+            customSmall.ifEmpty {
+                if (settings.showAppBadgeOnMedia) {
+                    app.artworkPipeline.peekL1AppIcon(c.packageName)
+                        ?: app.artworkPipeline.getCachedAppIcon(c.packageName).orEmpty()
+                } else ""
+            }
         }
+        val smallBadgeText = "$appLabel · $statusText"
 
-        val resolvedLarge = customLarge.ifEmpty {
-            if (isYouTubeVideo) {
-                resolveYouTubeArtwork(settings, event, c.packageName)
-            } else {
-                app.artworkPipeline.resolveMusicArtwork(
-                    title = c.title,
-                    artist = c.artist,
-                    directUrl = c.artworkUri,
-                    bitmap = event.artworkBitmap,
-                    uri = event.artworkUri,
-                    apiBaseUrl = settings.bloomApiUrl,
-                    apiKey = settings.bloomApiKey,
-                    allowBitmapUpload = settings.uploadYouTubeCoverArt,
-                    onLateReady = { lateUrl ->
-                        serviceScope.launch {
-                            dispatchIfActive(
-                                generation,
-                                RpcMode.MEDIA,
-                                PresencePayload(
-                                    name = name, verb = verb, statusDisplayMode = statusDisplay,
-                                    details = details, state = state,
-                                    largeImageUrl = lateUrl, largeText = c.album.ifBlank { c.title },
-                                    smallImageUrl = if (lateUrl != appIconSmall) appIconSmall else "",
-                                    smallText = appLabel, startEpochSec = startSec, endEpochSec = endSec,
-                                    sourcePackage = c.packageName, sourceLabel = appLabel,
-                                ),
-                            )
-                        }
-                    },
-                ) ?: appIconSmall
+        val resolvedLarge = if (!showArt) {
+            ""
+        } else {
+            customLarge.ifEmpty {
+                if (isYouTubeVideo) {
+                    resolveYouTubeArtwork(settings, event, c.packageName)
+                } else {
+                    app.artworkPipeline.resolveMusicArtwork(
+                        title = c.title,
+                        artist = c.artist,
+                        directUrl = c.artworkUri,
+                        bitmap = event.artworkBitmap,
+                        uri = event.artworkUri,
+                        apiBaseUrl = settings.bloomApiUrl,
+                        apiKey = settings.bloomApiKey,
+                        allowBitmapUpload = settings.uploadYouTubeCoverArt,
+                        onLateReady = { lateUrl ->
+                            serviceScope.launch {
+                                dispatchIfActive(
+                                    generation,
+                                    RpcMode.MEDIA,
+                                    PresencePayload(
+                                        name = name, verb = verb, statusDisplayMode = statusDisplay,
+                                        details = details, state = state,
+                                        largeImageUrl = lateUrl, largeText = c.album.ifBlank { formattedTitle },
+                                        smallImageUrl = if (lateUrl != appIconSmall) appIconSmall else "",
+                                        smallText = smallBadgeText, startEpochSec = startSec, endEpochSec = endSec,
+                                        sourcePackage = c.packageName, sourceLabel = appLabel,
+                                    ),
+                                    isPlaybackActive = isPlaying,
+                                )
+                            }
+                        },
+                    ) ?: appIconSmall
+                }
             }
         }
 
         return PresencePayload(
             name = name, verb = verb, statusDisplayMode = statusDisplay,
             details = details, state = state,
-            largeImageUrl = resolvedLarge, largeText = c.album.ifBlank { c.title },
+            largeImageUrl = resolvedLarge, largeText = c.album.ifBlank { formattedTitle },
             smallImageUrl = if (resolvedLarge != appIconSmall) appIconSmall else "",
-            smallText = appLabel, startEpochSec = startSec, endEpochSec = endSec,
+            smallText = smallBadgeText, startEpochSec = startSec, endEpochSec = endSec,
             sourcePackage = c.packageName, sourceLabel = appLabel,
         )
     }
@@ -850,11 +923,16 @@ class BloomService : Service() {
         }
 
         val usageOk = AppDetector.hasUsageAccess(this)
+        val nlsOk = BloomNotificationListener.hasNotificationListenerAccess(this)
         val detectorSource = when (AppDetector.selectActiveMode(EngineBus.a11yConnected.value, usageOk)) {
             DetectorMode.ACCESSIBILITY -> "Accessibility (Boost)"
             DetectorMode.USAGE_STATS -> "UsageStats (${latestSettings.usagePollIntervalMs}ms)"
             DetectorMode.NONE -> "None (grant Usage Access)"
-        } + if (EngineBus.nlsConnected.value) " | NLS" else " | NLS off"
+        } + when {
+            EngineBus.nlsConnected.value -> " | NLS"
+            nlsOk -> " | NLS granted (rebinding)"
+            else -> " | NLS off"
+        }
 
         val mediaCount = synchronized(activeMediaLock) { activeMediaSnapshot.size } +
             EngineBus.notificationSessionTokens.value.size
@@ -864,7 +942,7 @@ class BloomService : Service() {
                 connectionState = bloomState,
                 isBroadcasting = isActive,
                 diagnostics = snap.diagnostics.copy(
-                    transport = "AIDL (IDiscordRpcService)",
+                    transport = transport.activeBackendName,
                     connectedPackage = transport.connectedPackage.ifEmpty { "-" },
                     lastRpcAction = transport.lastAction,
                     lastAckJson = transport.lastAckJson,

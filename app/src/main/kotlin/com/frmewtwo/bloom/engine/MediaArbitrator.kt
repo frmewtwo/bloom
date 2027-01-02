@@ -55,6 +55,7 @@ class MediaArbitrator(
     fun selectWinner(
         candidates: List<MediaSessionCandidate>,
         nowElapsedMs: Long,
+        packagePriorities: Map<String, Int> = emptyMap(),
     ): MediaSessionCandidate? {
         if (candidates.isEmpty()) {
             resetHysteresis()
@@ -82,14 +83,14 @@ class MediaArbitrator(
 
         val playing = deduped.filter { it.playbackState == MediaPlaybackStates.STATE_PLAYING }
         val buffering = deduped.filter { it.playbackState == MediaPlaybackStates.STATE_BUFFERING }
+        val rankComparator = compareByDescending<MediaSessionCandidate> { packagePriorities[it.packageName] ?: 0 }
+            .thenByDescending { it.lastPositionUpdateElapsedMs }
+            .thenBy { it.activeListIndex }
 
         val winner = when {
             playing.isNotEmpty() -> {
                 lastBufferingSinceMs = -1L
-                playing.sortedWith(
-                    compareByDescending<MediaSessionCandidate> { it.lastPositionUpdateElapsedMs }
-                        .thenBy { it.activeListIndex },
-                ).first()
+                playing.sortedWith(rankComparator).first()
             }
             buffering.isNotEmpty() -> {
                 val previous = deduped.firstOrNull { it.key == lastWinnerKey }
@@ -98,25 +99,16 @@ class MediaArbitrator(
                     if (nowElapsedMs - lastBufferingSinceMs < bufferingHysteresisMs) {
                         previous
                     } else {
-                        buffering.sortedWith(
-                            compareByDescending<MediaSessionCandidate> { it.lastPositionUpdateElapsedMs }
-                                .thenBy { it.activeListIndex },
-                        ).first()
+                        buffering.sortedWith(rankComparator).first()
                     }
                 } else {
                     lastBufferingSinceMs = nowElapsedMs
-                    buffering.sortedWith(
-                        compareByDescending<MediaSessionCandidate> { it.lastPositionUpdateElapsedMs }
-                            .thenBy { it.activeListIndex },
-                    ).first()
+                    buffering.sortedWith(rankComparator).first()
                 }
             }
             else -> {
                 lastBufferingSinceMs = -1L
-                deduped.sortedWith(
-                    compareByDescending<MediaSessionCandidate> { it.lastPositionUpdateElapsedMs }
-                        .thenBy { it.activeListIndex },
-                ).first()
+                deduped.sortedWith(rankComparator).first()
             }
         }
 

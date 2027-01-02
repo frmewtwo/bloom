@@ -616,4 +616,129 @@ class BloomCoreTests {
         assertEquals("MIUI V14", info.hyperOsOrMiuiLabel(hyperOsVersion = "", miuiVersion = "V14"))
         assertNull(info.hyperOsOrMiuiLabel(hyperOsVersion = null, miuiVersion = null))
     }
+
+    @Test
+    fun roomMigration2To3_usesSafeAlterTableStatementsAndDefaults() {
+        val stmts = com.frmewtwo.bloom.data.db.BloomDatabase.MIGRATION_2_3_STATEMENTS
+        assertEquals(4, stmts.size)
+        assertTrue(stmts.all { it.startsWith("ALTER TABLE app_overrides ADD COLUMN ") })
+        assertTrue(stmts.any { it.contains("privacyMode INTEGER NOT NULL DEFAULT 0") })
+        assertTrue(stmts.any { it.contains("showArtwork INTEGER NOT NULL DEFAULT 1") })
+        assertTrue(stmts.any { it.contains("showTimestamps INTEGER NOT NULL DEFAULT 1") })
+        assertTrue(stmts.any { it.contains("priority INTEGER NOT NULL DEFAULT 0") })
+
+        val ov = com.frmewtwo.bloom.data.db.AppOverrideEntity(packageName = "com.spotify.music")
+        assertFalse(ov.privacyMode)
+        assertTrue(ov.showArtwork)
+        assertTrue(ov.showTimestamps)
+        assertEquals(0, ov.priority)
+    }
+
+    @Test
+    fun activityFormatter_formatsAnimeAndTvEpisodes() {
+        val fmt = com.frmewtwo.bloom.engine.ActivityFormatter
+        assertEquals("S1:E4 Frieren", fmt.formatEpisodeTitle("S01E04 - Frieren"))
+        assertEquals("S2:E12 finale", fmt.formatEpisodeTitle("Season 2 Episode 12: finale"))
+        assertEquals("S3:E7 Show Name", fmt.formatEpisodeTitle("Show Name 3x07"))
+        assertEquals("E15 Opening Arc", fmt.formatEpisodeTitle("Ep. 15 - Opening Arc"))
+        assertEquals("Normal Song Title", fmt.formatEpisodeTitle("Normal Song Title"))
+    }
+
+    @Test
+    fun activityFormatter_detectsLiveStreamsAndStatusLabels() {
+        val fmt = com.frmewtwo.bloom.engine.ActivityFormatter
+        assertTrue(fmt.isLiveStream(durationMs = 0L, title = "Lofi Girl [LIVE]"))
+        assertTrue(fmt.isLiveStream(durationMs = 25L * 3600L * 1000L, title = "24/7 Stream"))
+        assertFalse(fmt.isLiveStream(durationMs = 180_000L, title = "Live Forever"))
+        assertEquals("Live", fmt.resolvePlaybackStatusLabel(isLive = true, isPlaying = true))
+        assertEquals("Paused", fmt.resolvePlaybackStatusLabel(isLive = true, isPlaying = false))
+        assertEquals("Playing", fmt.resolvePlaybackStatusLabel(isLive = false, isPlaying = true))
+        assertEquals("Paused", fmt.resolvePlaybackStatusLabel(isLive = false, isPlaying = false))
+    }
+
+    @Test
+    fun activityFormatter_privacyModeStripsDetailsButtonsTimestampsAndArtwork() {
+        val raw = PresencePayload(
+            name = "YouTube",
+            verb = ActivityVerb.WATCHING,
+            details = "Secret Video Title",
+            state = "Secret Channel",
+            largeImageUrl = "https://example.com/thumb.jpg",
+            largeText = "Secret Thumb",
+            smallImageUrl = "https://example.com/icon.png",
+            smallText = "YouTube · Live",
+            startEpochSec = 1_700_000_000L,
+            endEpochSec = 1_700_000_500L,
+            button1 = PresenceButton("Watch", "https://example.com"),
+        )
+        val masked = com.frmewtwo.bloom.engine.ActivityFormatter.applyPrivacyMode(raw)
+        assertEquals("Watching YouTube", masked.details)
+        assertEquals("Privacy mode", masked.state)
+        assertEquals("", masked.largeImageUrl)
+        assertEquals("", masked.smallImageUrl)
+        assertEquals(0L, masked.startEpochSec)
+        assertEquals(0L, masked.endEpochSec)
+        assertNull(masked.button1)
+        assertNull(masked.button2)
+    }
+
+    @Test
+    fun activityFormatter_priorityOrderingAndLocalStatsWork() {
+        val fmt = com.frmewtwo.bloom.engine.ActivityFormatter
+        assertEquals(listOf(RpcMode.MEDIA, RpcMode.APPS, RpcMode.CUSTOM), fmt.parsePriorityOrder("MEDIA,APPS,CUSTOM"))
+        val moved = fmt.movePriority("MEDIA,APPS,CUSTOM", RpcMode.CUSTOM, -1)
+        assertEquals("MEDIA,CUSTOM,APPS", moved)
+
+        val recents = listOf(
+            com.frmewtwo.bloom.data.db.RecentActivityEntity("1", "Song A", "Art", "Listening", "com.spotify.music", 10L),
+            com.frmewtwo.bloom.data.db.RecentActivityEntity("2", "Song B", "Art", "Listening", "com.spotify.music", 20L),
+            com.frmewtwo.bloom.data.db.RecentActivityEntity("3", "Video", "Chan", "Watching", "com.google.android.youtube", 30L),
+        )
+        val stats = com.frmewtwo.bloom.engine.LocalActivityStats.compute(recents)
+        assertEquals(3, stats.totalSessions)
+        assertEquals(2, stats.uniqueApps)
+        assertEquals("com.spotify.music", stats.topApps.first().packageName)
+        assertEquals(2, stats.topApps.first().count)
+        assertEquals(2, stats.verbCounts["Listening"])
+        assertEquals(1, stats.verbCounts["Watching"])
+    }
+
+    @Test
+    fun arbitrator_respectsPackagePriorityRanking() {
+        val arb = MediaArbitrator()
+        val now = 100_000L
+        val normalRecent = MediaSessionCandidate(
+            key = "yt:1",
+            packageName = "com.google.android.youtube",
+            title = "Video",
+            artist = "Chan",
+            playbackState = MediaPlaybackStates.STATE_PLAYING,
+            positionMs = 1_000L,
+            durationMs = 60_000L,
+            playbackSpeed = 1f,
+            lastPositionUpdateElapsedMs = now,
+            activeListIndex = 0,
+            lastSeenElapsedMs = now,
+        )
+        val pinnedOlder = MediaSessionCandidate(
+            key = "spotify:1",
+            packageName = "com.spotify.music",
+            title = "Song",
+            artist = "Artist",
+            playbackState = MediaPlaybackStates.STATE_PLAYING,
+            positionMs = 5_000L,
+            durationMs = 180_000L,
+            playbackSpeed = 1f,
+            lastPositionUpdateElapsedMs = now - 5_000L,
+            activeListIndex = 1,
+            lastSeenElapsedMs = now,
+        )
+        val winner = arb.selectWinner(
+            candidates = listOf(normalRecent, pinnedOlder),
+            nowElapsedMs = now,
+            packagePriorities = mapOf("com.spotify.music" to 2),
+        )
+        assertNotNull(winner)
+        assertEquals("spotify:1", winner!!.key)
+    }
 }

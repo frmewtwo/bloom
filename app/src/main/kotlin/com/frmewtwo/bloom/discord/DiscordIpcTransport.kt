@@ -100,7 +100,7 @@ object ClearActivityExecutor {
  * Pure Kotlin AIDL transport binding directly to Discord Android's exported
  * `com.discord.socialsdk.rpc.IDiscordRpcService` (zero user tokens, zero C++ SDK).
  */
-class DiscordIpcTransport(private val context: Context) {
+class DiscordIpcTransport(private val context: Context) : PresenceTransport {
 
     private val mutex = Mutex()
     private val pendingAcks = ConcurrentHashMap<String, CompletableDeferred<RpcFrameReply>>()
@@ -118,30 +118,30 @@ class DiscordIpcTransport(private val context: Context) {
         private set
 
     @Volatile
-    var isConnecting: Boolean = false
+    override var isConnecting: Boolean = false
         private set
 
     @Volatile
-    var hasPublishedActivity: Boolean = false
+    override var hasPublishedActivity: Boolean = false
         private set
 
     @Volatile
-    var connectedPackage: String = ""
+    override var connectedPackage: String = ""
         private set
 
-    val isOpen: Boolean
+    override val isOpen: Boolean
         get() = !closed && rpcConnection != null
 
     @Volatile
-    var lastAckJson: String = "none"
+    override var lastAckJson: String = "none"
         private set
 
     @Volatile
-    var lastAction: String = "idle"
+    override var lastAction: String = "idle"
         private set
 
     @Volatile
-    var lastError: String = ""
+    override var lastError: String = ""
         private set
 
     @Volatile
@@ -150,11 +150,11 @@ class DiscordIpcTransport(private val context: Context) {
 
     private var onStateChanged: (() -> Unit)? = null
 
-    fun setStateListener(listener: (() -> Unit)?) {
+    override fun setStateListener(listener: (() -> Unit)?) {
         onStateChanged = listener
     }
 
-    fun recentEvents(): List<String> = eventLog.snapshot()
+    override fun recentEvents(): List<String> = eventLog.snapshot()
 
     private fun logEvent(msg: String) {
         val line = "[${timeFmt.format(Date())}] $msg"
@@ -222,7 +222,7 @@ class DiscordIpcTransport(private val context: Context) {
         ok
     }
 
-    suspend fun sendActivity(appId: Long, payload: PresencePayload): RpcFrameReply? = withContext(Dispatchers.IO) {
+    override suspend fun sendActivity(appId: Long, payload: PresencePayload): RpcFrameReply? = withContext(Dispatchers.IO) {
         if (!connectOrNull(appId)) {
             return@withContext null
         }
@@ -246,10 +246,10 @@ class DiscordIpcTransport(private val context: Context) {
      * Awaits matching `onFrame` ACK (1500 ms timeout) with optional `"activity": null` fallback
      * ONLY on `"evt":"ERROR"`. Adds a 150 ms flush grace when no ACK arrived before closing.
      */
-    suspend fun clearActivity(
+    override suspend fun clearActivity(
         reason: String,
         disconnectAfterClear: Boolean,
-        appIdForReconnect: Long = boundAppId,
+        appIdForReconnect: Long,
     ): RpcFrameReply? = withContext(Dispatchers.IO) {
         lastAction = "CLEAR ($reason)"
         val (cleared, reply) = ClearActivityExecutor.execute(
@@ -281,7 +281,7 @@ class DiscordIpcTransport(private val context: Context) {
         reply
     }
 
-    suspend fun close(reason: String = "close") = mutex.withLock {
+    override suspend fun close(reason: String) = mutex.withLock {
         disconnectLocked(reason)
         notifyStateChanged()
     }

@@ -17,12 +17,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
@@ -55,6 +59,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -83,10 +88,12 @@ import com.frmewtwo.bloom.brand.BloomPresence
 import com.frmewtwo.bloom.data.api.BloomApiClient
 import com.frmewtwo.bloom.data.api.IconFetchResult
 import com.frmewtwo.bloom.data.prefs.BloomSettings
+import com.frmewtwo.bloom.data.prefs.TransportMode
 import com.frmewtwo.bloom.discord.ActivityVerb
-import com.frmewtwo.bloom.discord.DiscordIpcTransport
 import com.frmewtwo.bloom.discord.PresencePayload
+import com.frmewtwo.bloom.discord.RoutingPresenceTransport
 import com.frmewtwo.bloom.discord.StatusDisplayMode
+import com.frmewtwo.bloom.engine.ActivityFormatter
 import com.frmewtwo.bloom.engine.LiveDiagnostics
 import com.frmewtwo.bloom.ui.components.BloomHeader
 import com.frmewtwo.bloom.ui.components.SegmentedSectionLabel
@@ -105,13 +112,18 @@ fun SettingsScreen(
     settings: BloomSettings,
     usageGranted: Boolean,
     a11yConnected: Boolean,
+    nlsGranted: Boolean,
     nlsConnected: Boolean,
     diagnostics: LiveDiagnostics,
     apiClient: BloomApiClient,
-    discordTransport: DiscordIpcTransport,
+    discordTransport: RoutingPresenceTransport,
     onOpenAppearance: () -> Unit,
     onReplayOnboarding: () -> Unit,
     onSetDiscordAppId: (Long) -> Unit,
+    onSetTransportMode: (TransportMode) -> Unit,
+    onSetPrivacyMode: (Boolean) -> Unit,
+    onSetInstantClear: (Boolean) -> Unit,
+    onSetSourcePriorityOrder: (String) -> Unit,
     onSetUsagePollMs: (Long) -> Unit,
     onSetLauncherGraceMs: (Long) -> Unit,
     onSetDefaultStatusDisplay: (StatusDisplayMode) -> Unit,
@@ -159,17 +171,23 @@ fun SettingsScreen(
         mutableFloatStateOf(settings.pausedMediaTimeoutSec.toFloat())
     }
 
-    val diagnosticsText = remember(diagnostics, usageGranted, a11yConnected, nlsConnected) {
+    val priorityOrder = remember(settings.sourcePriorityOrder) {
+        ActivityFormatter.parsePriorityOrder(settings.sourcePriorityOrder)
+    }
+
+    val diagnosticsText = remember(diagnostics, usageGranted, a11yConnected, nlsGranted, nlsConnected, settings.transportMode) {
         buildString {
             appendLine(deviceDiagnosticsLine)
+            appendLine("transportMode: ${settings.transportMode.name}")
             appendLine("transport: ${diagnostics.transport}")
             appendLine("discordPkg: ${diagnostics.connectedPackage}")
+            appendLine("oauthFallback: ${discordTransport.fallback.authStateLabel}")
             appendLine("isOpen: ${diagnostics.isTransportOpen} | connecting: ${diagnostics.isConnectingAttempt} | published: ${diagnostics.hasPublishedActivity}")
             appendLine("lastAction: ${diagnostics.lastRpcAction}")
             appendLine("lastAck: ${diagnostics.lastAckJson}")
             appendLine("detector: ${diagnostics.activeDetectorSource}")
             appendLine("mediaSessions: ${diagnostics.activeMediaSessionCount}")
-            appendLine("perms: usage=$usageGranted nls=$nlsConnected a11y=$a11yConnected")
+            appendLine("perms: usage=$usageGranted nlsGranted=$nlsGranted nlsBound=$nlsConnected a11y=$a11yConnected")
             appendLine("bloom-api: ${diagnostics.lastApiStatus}")
             appendLine("lg (${diagnostics.lastLargeImage.length}): ${diagnostics.lastLargeImage.ifEmpty { "-" }}")
             appendLine("sm (${diagnostics.lastSmallImage.length}): ${diagnostics.lastSmallImage.ifEmpty { "-" }}")
@@ -183,7 +201,7 @@ fun SettingsScreen(
         }.trimEnd()
     }
 
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusBarTop = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LazyColumn(
@@ -203,18 +221,21 @@ fun SettingsScreen(
             )
         }
 
-        // 1. Account (Discord AIDL Connection)
+        // 1. Account (Discord AIDL Primary + Social SDK OAuth2 Fallback)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(BloomSpacing.SegmentedGap)) {
                 SegmentedSectionLabel("Account")
                 SegmentedSettingRow(
                     index = 0,
                     count = 1,
-                    title = "Discord Direct RPC",
-                    subtitle = if (diagnostics.connectedPackage != "-") {
-                        "Connected to ${diagnostics.connectedPackage}"
-                    } else {
-                        "Pure Kotlin IDiscordRpcService • App ID ${settings.discordAppId}"
+                    title = "Discord Connection",
+                    subtitle = buildString {
+                        append(settings.transportMode.label)
+                        append(" • ")
+                        append(
+                            if (diagnostics.connectedPackage != "-") diagnostics.connectedPackage
+                            else discordTransport.fallback.authStateLabel,
+                        )
                     },
                     icon = Icons.Rounded.Link,
                     iconTint = if (diagnostics.isTransportOpen) sem.connected else MaterialTheme.colorScheme.primary,
@@ -229,6 +250,65 @@ fun SettingsScreen(
                     onClick = { showDiscordControls = !showDiscordControls },
                     expandedContent = if (showDiscordControls) {
                         {
+                            Text(
+                                text = "Transport Mode",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(TransportMode.entries) { mode ->
+                                    FilterChip(
+                                        selected = settings.transportMode == mode,
+                                        onClick = {
+                                            haptics.tick()
+                                            onSetTransportMode(mode)
+                                        },
+                                        label = { Text(mode.label, style = MaterialTheme.typography.labelMedium) },
+                                        shape = CircleShape,
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Fallback (Social SDK OAuth2)", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "${discordTransport.fallback.authStateLabel} · Encrypted in Keystore",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (discordTransport.fallback.isSignedIn) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                discordTransport.fallback.signOut(settings.discordAppId)
+                                                Toast.makeText(context, "Disconnected OAuth2 fallback", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                    ) { Text("Disconnect") }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                val ok = discordTransport.fallback.startOAuth(settings.discordAppId)
+                                                if (!ok) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        discordTransport.fallback.lastError.ifBlank { "OAuth2 unavailable" },
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                    ) { Text("Connect") }
+                                }
+                            }
                             OutlinedTextField(
                                 value = appIdText,
                                 onValueChange = { appIdText = it.filter(Char::isDigit) },
@@ -248,7 +328,7 @@ fun SettingsScreen(
                                 ) { Text("Save ID") }
                                 Button(
                                     onClick = {
-                                        testPresenceStatus = "Sending SET_ACTIVITY…"
+                                        testPresenceStatus = "Sending test activity…"
                                         scope.launch {
                                             val iconUrl = when (val r = apiClient.fetchAppIcon(settings.bloomApiUrl, "com.discord")) {
                                                 is IconFetchResult.Found -> r.url
@@ -260,7 +340,7 @@ fun SettingsScreen(
                                                     name = "Bloom",
                                                     verb = ActivityVerb.PLAYING,
                                                     statusDisplayMode = StatusDisplayMode.DETAILS,
-                                                    details = "Testing AIDL RPC",
+                                                    details = "Testing RPC (${settings.transportMode.label})",
                                                     state = "Bloom v${BuildConfig.VERSION_NAME}",
                                                     largeImageUrl = iconUrl,
                                                     largeText = "Bloom",
@@ -282,7 +362,7 @@ fun SettingsScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        testPresenceStatus = "Sending CLEAR (omit activity)…"
+                                        testPresenceStatus = "Sending CLEAR…"
                                         scope.launch {
                                             val ack = discordTransport.clearActivity(
                                                 reason = "manual_test_clear",
@@ -336,9 +416,27 @@ fun SettingsScreen(
                 SegmentedSectionLabel("Rich Presence")
                 SegmentedSettingRow(
                     index = 0,
-                    count = 2,
-                    title = "Presence formatting",
-                    subtitle = "Display: ${settings.defaultStatusDisplayMode.label} • timestamps & media rules",
+                    count = 3,
+                    title = "Privacy mode",
+                    subtitle = "Hide exact song/video titles, buttons & timestamps",
+                    icon = Icons.Rounded.PrivacyTip,
+                    iconTint = if (settings.privacyMode) sem.warning else sem.media,
+                    iconContainer = if (settings.privacyMode) sem.warningContainer else sem.mediaContainer,
+                    trailing = {
+                        Switch(
+                            checked = settings.privacyMode,
+                            onCheckedChange = {
+                                haptics.tick()
+                                onSetPrivacyMode(it)
+                            },
+                        )
+                    },
+                )
+                SegmentedSettingRow(
+                    index = 1,
+                    count = 3,
+                    title = "Presence formatting & priorities",
+                    subtitle = "Display: ${settings.defaultStatusDisplayMode.label} • ${priorityOrder.joinToString(" › ") { it.label }}",
                     icon = Icons.Rounded.Tune,
                     iconTint = sem.media,
                     iconContainer = sem.mediaContainer,
@@ -362,11 +460,12 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                            ToggleRow("Instant clear", "Clear immediately on pause or app exit", settings.instantClear, onSetInstantClear)
                             ToggleRow("Elapsed timestamps", "Shows active session timer", settings.showElapsedTimestamps, onSetShowElapsed)
-                            ToggleRow("Media progress bar", "Sends end timestamp when available", settings.showMediaProgressBar, onSetShowProgressBar)
+                            ToggleRow("Media progress bar", "Sends end timestamp (live streams stay start-only)", settings.showMediaProgressBar, onSetShowProgressBar)
                             ToggleRow("App badge on media", "Player icon as small_image", settings.showAppBadgeOnMedia, onSetShowAppBadgeOnMedia)
                             ToggleRow("Show paused media", "Keep visible briefly before clearing", settings.showPausedMedia, onSetShowPausedMedia)
-                            if (settings.showPausedMedia) {
+                            if (settings.showPausedMedia && !settings.instantClear) {
                                 Text("Pause clear timeout: ${pauseTimeoutSlider.toInt()} s", style = MaterialTheme.typography.labelMedium)
                                 Slider(
                                     value = pauseTimeoutSlider,
@@ -375,12 +474,46 @@ fun SettingsScreen(
                                     onValueChangeFinished = { onSetPausedMediaTimeoutSec(pauseTimeoutSlider.toInt()) },
                                 )
                             }
+                            Text("Activity Priority (used by Quick Settings tile)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            priorityOrder.forEachIndexed { idx, mode ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("${idx + 1}. ${mode.label}", style = MaterialTheme.typography.bodyMedium)
+                                    Row {
+                                        IconButton(
+                                            enabled = idx > 0,
+                                            onClick = {
+                                                haptics.tick()
+                                                onSetSourcePriorityOrder(
+                                                    ActivityFormatter.movePriority(settings.sourcePriorityOrder, mode, -1),
+                                                )
+                                            },
+                                        ) {
+                                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(
+                                            enabled = idx < priorityOrder.lastIndex,
+                                            onClick = {
+                                                haptics.tick()
+                                                onSetSourcePriorityOrder(
+                                                    ActivityFormatter.movePriority(settings.sourcePriorityOrder, mode, +1),
+                                                )
+                                            },
+                                        ) {
+                                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
                         }
                     } else null,
                 )
                 SegmentedSettingRow(
-                    index = 1,
-                    count = 2,
+                    index = 2,
+                    count = 3,
                     title = "Upload YouTube / local cover art",
                     subtitle = "Music uses iTunes/Deezer first. Video thumbnails upload (24h TTL).",
                     icon = Icons.Rounded.CloudDone,
@@ -417,10 +550,14 @@ fun SettingsScreen(
                     index = 1,
                     count = bgRowCount,
                     title = "Notification Access",
-                    subtitle = if (nlsConnected) "Connected — media session listener active" else "Required for Media mode",
-                    icon = if (nlsConnected) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
-                    iconTint = if (nlsConnected) sem.connected else sem.warning,
-                    iconContainer = if (nlsConnected) sem.connectedContainer else sem.warningContainer,
+                    subtitle = when {
+                        nlsConnected -> "Connected — media session listener active"
+                        nlsGranted -> "Granted — rebinding media listener"
+                        else -> "Required for Media mode"
+                    },
+                    icon = if (nlsGranted) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
+                    iconTint = if (nlsGranted) sem.connected else sem.warning,
+                    iconContainer = if (nlsGranted) sem.connectedContainer else sem.warningContainer,
                     onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
                 )
                 SegmentedSettingRow(

@@ -6,6 +6,8 @@ import com.frmewtwo.bloom.data.api.BloomApiClient
 import com.frmewtwo.bloom.data.db.BloomDatabase
 import com.frmewtwo.bloom.data.prefs.BloomPreferences
 import com.frmewtwo.bloom.discord.DiscordIpcTransport
+import com.frmewtwo.bloom.discord.RoutingPresenceTransport
+import com.frmewtwo.bloom.discord.SocialSdkFallbackTransport
 
 class BloomApp : Application() {
     lateinit var preferences: BloomPreferences
@@ -16,7 +18,7 @@ class BloomApp : Application() {
         private set
     lateinit var artworkPipeline: ArtworkPipeline
         private set
-    lateinit var discordTransport: DiscordIpcTransport
+    lateinit var discordTransport: RoutingPresenceTransport
         private set
 
     override fun onCreate() {
@@ -25,6 +27,9 @@ class BloomApp : Application() {
         database = BloomDatabase.getInstance(this)
         apiClient = BloomApiClient()
         artworkPipeline = ArtworkPipeline(this, database.artworkCacheDao(), apiClient)
-        discordTransport = DiscordIpcTransport(this)
+        discordTransport = RoutingPresenceTransport(
+            aidl = DiscordIpcTransport(this),
+            fallback = SocialSdkFallbackTransport(this),
+        )
     }
 }

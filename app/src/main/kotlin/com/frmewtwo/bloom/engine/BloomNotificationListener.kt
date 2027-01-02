@@ -136,6 +136,24 @@ class BloomNotificationListener : NotificationListenerService() {
         fun componentName(context: Context): ComponentName =
             ComponentName(context, BloomNotificationListener::class.java)
 
+        fun hasNotificationListenerAccess(context: Context): Boolean {
+            val fromCompat = runCatching {
+                androidx.core.app.NotificationManagerCompat
+                    .getEnabledListenerPackages(context)
+                    .contains(context.packageName)
+            }.getOrDefault(false)
+            if (fromCompat) return true
+            return runCatching {
+                val flat = android.provider.Settings.Secure.getString(
+                    context.contentResolver,
+                    "enabled_notification_listeners",
+                ).orEmpty()
+                flat.split(':').any { entry ->
+                    entry.isNotBlank() && ComponentName.unflattenFromString(entry)?.packageName == context.packageName
+                }
+            }.getOrDefault(false)
+        }
+
         fun requestRebindIfDisconnected(context: Context) {
             if (EngineBus.nlsConnected.value) return
             runCatching {

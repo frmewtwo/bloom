@@ -162,11 +162,35 @@ class PresenceRateLimiter(
 }
 
 /**
- * Single-slot latest-wins conflation dispatcher sending through Pure Kotlin `DiscordIpcTransport`.
+ * Clean RPC transport abstraction allowing future fallback transports (e.g. Discord Social SDK OAuth2)
+ * to plug in without changing detection, arbitration, artwork, privacy, or UI layers.
+ */
+interface PresenceTransport {
+    val isOpen: Boolean
+    val isConnecting: Boolean
+    val hasPublishedActivity: Boolean
+    val connectedPackage: String
+    val lastAckJson: String
+    val lastAction: String
+    val lastError: String
+
+    fun setStateListener(listener: (() -> Unit)?)
+    fun recentEvents(): List<String>
+    suspend fun sendActivity(appId: Long, payload: PresencePayload): RpcFrameReply?
+    suspend fun clearActivity(
+        reason: String,
+        disconnectAfterClear: Boolean,
+        appIdForReconnect: Long = 0L,
+    ): RpcFrameReply?
+    suspend fun close(reason: String = "close")
+}
+
+/**
+ * Single-slot latest-wins conflation dispatcher sending through `PresenceTransport`.
  */
 class PresenceDispatcher(
     private val scope: CoroutineScope,
-    private val transport: DiscordIpcTransport,
+    private val transport: PresenceTransport,
     private val rateLimiter: PresenceRateLimiter = PresenceRateLimiter(),
 ) {
     private val mutex = Mutex()

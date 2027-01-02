@@ -1,5 +1,8 @@
-# Discord AIDL Binder interfaces
--keep class com.discord.socialsdk.rpc.** { *; }
+# Discord AIDL Binder interfaces & Social SDK OAuth2 JNI classes
+-keep class com.discord.socialsdk.** { *; }
+
+# Keep NotificationListenerService for Android binder rebind
+-keep public class com.frmewtwo.bloom.engine.BloomNotificationListener { *; }
 
 # Kotlinx Serialization
 -keepattributes *Annotation*, InnerClasses

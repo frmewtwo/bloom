@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,11 +24,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.frmewtwo.bloom.BloomApp
 import com.frmewtwo.bloom.data.prefs.BloomSettings
 import com.frmewtwo.bloom.data.prefs.RpcMode
 import com.frmewtwo.bloom.discord.ActivityVerb
 import com.frmewtwo.bloom.engine.AppDetector
+import com.frmewtwo.bloom.engine.BloomNotificationListener
 import com.frmewtwo.bloom.engine.BloomService
 import com.frmewtwo.bloom.engine.EngineBus
 import com.frmewtwo.bloom.engine.RpcCoordinator
@@ -42,6 +47,7 @@ import com.frmewtwo.bloom.ui.navigation.BloomTab
 import com.frmewtwo.bloom.ui.onboarding.OnboardingScreen
 import com.frmewtwo.bloom.ui.screens.AppearanceScreen
 import com.frmewtwo.bloom.ui.settings.SettingsScreen
+import com.frmewtwo.bloom.ui.theme.BloomMotion
 import com.frmewtwo.bloom.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,6 +59,7 @@ fun BloomRoot(
     settingsLoaded: Boolean = true,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotion()
 
@@ -61,11 +68,33 @@ fun BloomRoot(
     var replayingOnboarding by remember { mutableStateOf(false) }
 
     var usageGranted by remember { mutableStateOf(AppDetector.hasUsageAccess(context)) }
+    var nlsGranted by remember { mutableStateOf(BloomNotificationListener.hasNotificationListenerAccess(context)) }
+
+    fun refreshPermissionsAndRebind() {
+        val usageOk = AppDetector.hasUsageAccess(context)
+        val nlsOk = BloomNotificationListener.hasNotificationListenerAccess(context)
+        usageGranted = usageOk
+        nlsGranted = nlsOk
+        if (nlsOk && !EngineBus.nlsConnected.value) {
+            BloomNotificationListener.requestRebindIfDisconnected(context)
+        }
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
-            usageGranted = AppDetector.hasUsageAccess(context)
+            refreshPermissionsAndRebind()
             delay(1_500L)
         }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshPermissionsAndRebind()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val state by RpcCoordinator.state.collectAsState()
@@ -92,7 +121,7 @@ fun BloomRoot(
         } else if (showOnboarding) {
             OnboardingScreen(
                 usageGranted = usageGranted,
-                nlsConnected = nlsConnected,
+                nlsConnected = nlsGranted,
                 a11yConnected = a11yConnected,
                 onFinish = {
                     replayingOnboarding = false
@@ -107,10 +136,12 @@ fun BloomRoot(
                         val isOverlayPush = targetState !is BloomRoute.Tab && initialState is BloomRoute.Tab
                         val isOverlayPop = targetState is BloomRoute.Tab && initialState !is BloomRoute.Tab
                         when {
-                            reducedMotion -> fadeIn() togetherWith fadeOut()
-                            isOverlayPush -> (fadeIn() + slideInHorizontally { it / 6 }) togetherWith fadeOut()
-                            isOverlayPop -> fadeIn() togetherWith (fadeOut() + slideOutHorizontally { it / 6 })
-                            else -> fadeIn() togetherWith fadeOut()
+                            reducedMotion -> fadeIn(BloomMotion.alphaSpec(true)) togetherWith fadeOut(BloomMotion.alphaSpec(true))
+                            isOverlayPush -> (fadeIn(BloomMotion.alphaSpec(false)) + slideInHorizontally(BloomMotion.spatialSpring()) { it / 6 }) togetherWith
+                                fadeOut(BloomMotion.alphaSpec(false))
+                            isOverlayPop -> fadeIn(BloomMotion.alphaSpec(false)) togetherWith
+                                (fadeOut(BloomMotion.alphaSpec(false)) + slideOutHorizontally(BloomMotion.spatialSpring()) { it / 6 })
+                            else -> fadeIn(BloomMotion.alphaSpec(false)) togetherWith fadeOut(BloomMotion.alphaSpec(false))
                         }
                     },
                     label = "bloom_route",
@@ -154,12 +185,16 @@ fun BloomRoot(
                             BloomTab.HOME -> HomeScreen(
                                 state = state,
                                 usageGranted = usageGranted,
-                                nlsConnected = nlsConnected,
+                                nlsGranted = nlsGranted,
+                                privacyMode = settings.privacyMode,
                                 uploadYouTubeCoverArt = settings.uploadYouTubeCoverArt,
                                 artworkDynamicPalette = settings.artworkDynamicPalette,
                                 recents = recents,
                                 onSelectMode = { mode -> BloomService.setMode(context, mode) },
                                 onStopAll = { BloomService.pause(context) },
+                                onTogglePrivacyMode = { enabled ->
+                                    scope.launch { app.preferences.setPrivacyMode(enabled) }
+                                },
                                 onSetUploadYouTubeCoverArt = { enabled ->
                                     scope.launch { app.preferences.setUploadYouTubeCoverArt(enabled) }
                                 },
@@ -193,6 +228,7 @@ fun BloomRoot(
                                 settings = settings,
                                 usageGranted = usageGranted,
                                 a11yConnected = a11yConnected,
+                                nlsGranted = nlsGranted,
                                 nlsConnected = nlsConnected,
                                 diagnostics = state.diagnostics,
                                 apiClient = app.apiClient,
@@ -200,6 +236,10 @@ fun BloomRoot(
                                 onOpenAppearance = { route = BloomRoute.Appearance },
                                 onReplayOnboarding = { replayingOnboarding = true },
                                 onSetDiscordAppId = { scope.launch { app.preferences.setDiscordAppId(it) } },
+                                onSetTransportMode = { scope.launch { app.preferences.setTransportMode(it) } },
+                                onSetPrivacyMode = { scope.launch { app.preferences.setPrivacyMode(it) } },
+                                onSetInstantClear = { scope.launch { app.preferences.setInstantClear(it) } },
+                                onSetSourcePriorityOrder = { scope.launch { app.preferences.setSourcePriorityOrder(it) } },
                                 onSetUsagePollMs = { scope.launch { app.preferences.setUsagePollIntervalMs(it) } },
                                 onSetLauncherGraceMs = { scope.launch { app.preferences.setLauncherGraceHoldMs(it) } },
                                 onSetDefaultStatusDisplay = { scope.launch { app.preferences.setDefaultStatusDisplayMode(it) } },
@@ -232,3 +272,4 @@ fun BloomRoot(
         }
     }
 }
+

@@ -18,6 +18,9 @@
         <package android:name="com.discord.canary" />
         <package android:name="com.discord.ptb" />
         <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+        <intent>
             <action android:name="com.discord.socialsdk.rpc.IDiscordRpcService" />
         </intent>
         <intent>
@@ -35,6 +38,22 @@
         android:roundIcon="@mipmap/ic_bloom_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Bloom">
+
+        <!-- Discord Social SDK OAuth2 PKCE callback receiver (fallback transport only) -->
+        <activity
+            android:name="com.discord.socialsdk.AuthenticationActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="discord-1588226588334620813"
+                    android:path="/authorize/callback" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".MainActivity"
@@ -77,6 +96,17 @@
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".engine.BloomTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_bloom_monochrome"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
     </application>

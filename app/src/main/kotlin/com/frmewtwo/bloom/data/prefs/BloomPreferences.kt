@@ -57,6 +57,12 @@ enum class TimestampMode(val label: String) {
     OFF("Off"),
 }
 
+enum class TransportMode(val label: String) {
+    AUTO("Auto (AIDL → Fallback)"),
+    AIDL_ONLY("AIDL only"),
+    FALLBACK_ONLY("Fallback only"),
+}
+
 data class CustomRpcConfig(
     val verb: ActivityVerb = ActivityVerb.PLAYING,
     val statusDisplayMode: StatusDisplayMode = StatusDisplayMode.DETAILS,
@@ -90,13 +96,14 @@ data class BloomSettings(
     // Legacy compatibility mirror
     val themeMode: ThemeMode = ThemeMode.DARK,
     val rpcMode: RpcMode = RpcMode.NONE,
+    val transportMode: TransportMode = TransportMode.AUTO,
     val discordAppId: Long = BuildConfig.DISCORD_APP_ID,
     val bloomApiUrl: String = BuildConfig.DEFAULT_BLOOM_API_URL,
     val bloomApiKey: String = "",
     // Detection tuning
     val usagePollIntervalMs: Long = 1_000L,
     val launcherGraceHoldMs: Long = 2_000L,
-    // Global PreMiD / Kizzy formatting toggles
+    // Global PreMiD / Kizzy formatting & privacy toggles
     val defaultStatusDisplayMode: StatusDisplayMode = StatusDisplayMode.DETAILS,
     val showElapsedTimestamps: Boolean = true,
     val showMediaProgressBar: Boolean = true,
@@ -104,6 +111,9 @@ data class BloomSettings(
     val showPausedMedia: Boolean = false,
     val pausedMediaTimeoutSec: Int = 60,
     val pauseOnScreenOff: Boolean = true,
+    val privacyMode: Boolean = false,
+    val instantClear: Boolean = false,
+    val sourcePriorityOrder: String = "MEDIA,APPS,CUSTOM",
     val hasCompletedOnboarding: Boolean = false,
     val customRpc: CustomRpcConfig = CustomRpcConfig(),
 )
@@ -120,6 +130,7 @@ class BloomPreferences(private val context: Context) {
         val CONTRAST_LEVEL = androidx.datastore.preferences.core.floatPreferencesKey("contrast_level")
         val ARTWORK_DYNAMIC_PALETTE = booleanPreferencesKey("artwork_dynamic_palette")
         val RPC_MODE = stringPreferencesKey("presence_mode")
+        val TRANSPORT_MODE = stringPreferencesKey("transport_mode")
         val DISCORD_APP_ID = longPreferencesKey("discord_app_id")
         val BLOOM_API_URL = stringPreferencesKey("bloom_api_url")
         val BLOOM_API_KEY = stringPreferencesKey("bloom_api_key")
@@ -134,6 +145,9 @@ class BloomPreferences(private val context: Context) {
         val SHOW_PAUSED_MEDIA = booleanPreferencesKey("show_paused_media")
         val PAUSED_MEDIA_TIMEOUT_SEC = intPreferencesKey("paused_media_timeout_sec")
         val PAUSE_ON_SCREEN_OFF = booleanPreferencesKey("pause_on_screen_off")
+        val PRIVACY_MODE = booleanPreferencesKey("privacy_mode")
+        val INSTANT_CLEAR = booleanPreferencesKey("instant_clear")
+        val SOURCE_PRIORITY_ORDER = stringPreferencesKey("source_priority_order")
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
 
         val CUSTOM_VERB = stringPreferencesKey("custom_verb")
@@ -179,6 +193,8 @@ class BloomPreferences(private val context: Context) {
             themeMode = legacyMode,
             rpcMode = prefs[Keys.RPC_MODE]?.let { runCatching { RpcMode.valueOf(it) }.getOrNull() }
                 ?: RpcMode.NONE,
+            transportMode = prefs[Keys.TRANSPORT_MODE]?.let { runCatching { TransportMode.valueOf(it) }.getOrNull() }
+                ?: TransportMode.AUTO,
             discordAppId = prefs[Keys.DISCORD_APP_ID]?.takeIf { it > 0L } ?: BuildConfig.DISCORD_APP_ID,
             bloomApiUrl = prefs[Keys.BLOOM_API_URL]?.takeIf { it.isNotBlank() }
                 ?: BuildConfig.DEFAULT_BLOOM_API_URL,
@@ -194,6 +210,10 @@ class BloomPreferences(private val context: Context) {
             showPausedMedia = prefs[Keys.SHOW_PAUSED_MEDIA] ?: false,
             pausedMediaTimeoutSec = (prefs[Keys.PAUSED_MEDIA_TIMEOUT_SEC] ?: 60).coerceIn(30, 300),
             pauseOnScreenOff = prefs[Keys.PAUSE_ON_SCREEN_OFF] ?: true,
+            privacyMode = prefs[Keys.PRIVACY_MODE] ?: false,
+            instantClear = prefs[Keys.INSTANT_CLEAR] ?: false,
+            sourcePriorityOrder = prefs[Keys.SOURCE_PRIORITY_ORDER]?.takeIf { it.isNotBlank() }
+                ?: "MEDIA,APPS,CUSTOM",
             hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
             customRpc = CustomRpcConfig(
                 verb = ActivityVerb.fromLabel(prefs[Keys.CUSTOM_VERB] ?: "Playing"),
@@ -255,8 +275,20 @@ class BloomPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.ARTWORK_DYNAMIC_PALETTE] = enabled }
     }
 
-    suspend fun setThemeMode(mode: ThemeMode) {
-        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    suspend fun setTransportMode(mode: TransportMode) {
+        context.dataStore.edit { it[Keys.TRANSPORT_MODE] = mode.name }
+    }
+
+    suspend fun setPrivacyMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PRIVACY_MODE] = enabled }
+    }
+
+    suspend fun setInstantClear(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.INSTANT_CLEAR] = enabled }
+    }
+
+    suspend fun setSourcePriorityOrder(order: String) {
+        context.dataStore.edit { it[Keys.SOURCE_PRIORITY_ORDER] = order }
     }
 
     suspend fun setRpcMode(mode: RpcMode) {

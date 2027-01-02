@@ -1,5 +1,7 @@
 package com.frmewtwo.bloom.ui.components
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,9 +25,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.frmewtwo.bloom.ui.theme.BloomMotion
 import com.frmewtwo.bloom.ui.theme.BloomShapeTokens
 import com.frmewtwo.bloom.ui.theme.BloomSpacing
 import com.frmewtwo.bloom.ui.theme.LocalBloomSemanticColors
+import com.frmewtwo.bloom.ui.theme.rememberReducedMotion
 
 @Composable
 fun SegmentedSectionLabel(
@@ -60,6 +64,7 @@ fun SegmentedSettingRow(
     onClick: (() -> Unit)? = null,
     expandedContent: (@Composable () -> Unit)? = null,
 ) {
+    val reducedMotion = rememberReducedMotion()
     val shape = BloomShapeTokens.segmentedItemShape(index, count)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -71,7 +76,13 @@ fun SegmentedSettingRow(
             .clip(shape)
             .let { if (onClick != null) it.clickable(onClick = onClick) else it },
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = if (reducedMotion) snap() else BloomMotion.fastSpatialSpring(),
+                ),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

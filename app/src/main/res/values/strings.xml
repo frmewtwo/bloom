@@ -6,4 +6,5 @@
     <string name="notification_listener_label">Bloom Media Detector</string>
     <string name="notification_channel_name">Bloom Presence</string>
     <string name="notification_channel_desc">Persistent status notification while Bloom broadcasts your Discord Rich Presence.</string>
+    <string name="qs_tile_label">Bloom RPC</string>
 </resources>

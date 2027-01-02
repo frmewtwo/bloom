@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,7 +24,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -164,16 +167,17 @@ fun AppsScreen(
     val enabledApps = remember(filtered, overrides) { filtered.filter { overrides[it.packageName]?.hidden != true } }
     val disabledApps = remember(filtered, overrides) { filtered.filter { overrides[it.packageName]?.hidden == true } }
 
+    val reducedMotion = com.frmewtwo.bloom.ui.theme.rememberReducedMotion()
+    val statusBarTop = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
-                .statusBarsPadding()
                 .padding(
                     start = BloomSpacing.ScreenHorizontal,
                     end = BloomSpacing.ScreenHorizontal,
-                    top = BloomSpacing.sm,
+                    top = statusBarTop + BloomSpacing.sm,
                 ),
             verticalArrangement = Arrangement.spacedBy(BloomSpacing.xs),
         ) {
@@ -214,7 +218,9 @@ fun AppsScreen(
                 bottom = navBarBottom + BloomSpacing.NavBottomClearance,
             ),
             verticalArrangement = Arrangement.spacedBy(BloomSpacing.SegmentedGap),
-            modifier = Modifier.animateContentSize(animationSpec = BloomMotion.spatialSpring()),
+            modifier = Modifier.animateContentSize(
+                animationSpec = if (reducedMotion) snap() else BloomMotion.spatialSpring(),
+            ),
         ) {
             if (enabledApps.isNotEmpty() && filter != AppFilter.HIDDEN) {
                 item(key = "hdr_enabled") {
@@ -398,6 +404,10 @@ private fun AppOverrideBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var hidden by remember { mutableStateOf(existing?.hidden ?: false) }
+    var privacyMode by remember { mutableStateOf(existing?.privacyMode ?: false) }
+    var showArtwork by remember { mutableStateOf(existing?.showArtwork ?: true) }
+    var showTimestamps by remember { mutableStateOf(existing?.showTimestamps ?: true) }
+    var priority by remember { mutableStateOf(existing?.priority ?: 0) }
     var verbChoice by remember { mutableStateOf(existing?.verbOverride ?: "Auto") }
     var displayChoice by remember { mutableStateOf(existing?.statusDisplayOverride) }
     var customName by remember { mutableStateOf(existing?.customName.orEmpty()) }
@@ -434,6 +444,46 @@ private fun AppOverrideBottomSheet(
             ) {
                 Text("Hide / Exclude app", style = MaterialTheme.typography.titleMedium)
                 Switch(checked = hidden, onCheckedChange = { hidden = it })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Privacy mode", style = MaterialTheme.typography.titleMedium)
+                    Text("Hide titles, buttons & timestamps", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = privacyMode, onCheckedChange = { privacyMode = it })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Show artwork", style = MaterialTheme.typography.titleMedium)
+                Switch(checked = showArtwork, onCheckedChange = { showArtwork = it })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Show timestamps", style = MaterialTheme.typography.titleMedium)
+                Switch(checked = showTimestamps, onCheckedChange = { showTimestamps = it })
+            }
+
+            Text("Priority / Pin", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val levels = listOf(0 to "Normal", 1 to "High", 2 to "Pinned")
+                items(levels) { (value, label) ->
+                    FilterChip(
+                        selected = priority == value,
+                        onClick = { priority = value },
+                        label = { Text(label) },
+                        shape = CircleShape,
+                    )
+                }
             }
 
             Text("Activity Type", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -488,6 +538,10 @@ private fun AppOverrideBottomSheet(
                             statusDisplayOverride = displayChoice,
                             largeImageOverride = largeImg.trim().ifEmpty { null },
                             smallImageOverride = smallImg.trim().ifEmpty { null },
+                            privacyMode = privacyMode,
+                            showArtwork = showArtwork,
+                            showTimestamps = showTimestamps,
+                            priority = priority,
                         ),
                     )
                 },

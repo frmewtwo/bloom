@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
@@ -32,6 +34,10 @@ data class AppOverrideEntity(
     val statusDisplayOverride: Int? = null,
     val largeImageOverride: String? = null,
     val smallImageOverride: String? = null,
+    val privacyMode: Boolean = false,
+    val showArtwork: Boolean = true,
+    val showTimestamps: Boolean = true,
+    val priority: Int = 0,
 )
 
 @Entity(tableName = "recent_activities")
@@ -96,7 +102,7 @@ interface AppOverrideDao {
 
 @Dao
 interface RecentActivityDao {
-    @Query("SELECT * FROM recent_activities ORDER BY updatedAtMs DESC LIMIT 12")
+    @Query("SELECT * FROM recent_activities ORDER BY updatedAtMs DESC LIMIT 50")
     fun observeRecent(): Flow<List<RecentActivityEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -122,7 +128,7 @@ interface CustomPresetDao {
         RecentActivityEntity::class,
         CustomPresetEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class BloomDatabase : RoomDatabase() {
@@ -132,6 +138,23 @@ abstract class BloomDatabase : RoomDatabase() {
     abstract fun customPresetDao(): CustomPresetDao
 
     companion object {
+        /**
+         * Explicit non-destructive SQL statements migrating `app_overrides` from v2 to v3.
+         * Exposed for pure-JVM unit verification alongside Room's MIGRATION_2_3.
+         */
+        val MIGRATION_2_3_STATEMENTS: List<String> = listOf(
+            "ALTER TABLE app_overrides ADD COLUMN privacyMode INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE app_overrides ADD COLUMN showArtwork INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE app_overrides ADD COLUMN showTimestamps INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE app_overrides ADD COLUMN priority INTEGER NOT NULL DEFAULT 0",
+        )
+
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_2_3_STATEMENTS.forEach { sql -> db.execSQL(sql) }
+            }
+        }
+
         @Volatile
         private var instance: BloomDatabase? = null
 
@@ -141,7 +164,7 @@ abstract class BloomDatabase : RoomDatabase() {
                     context.applicationContext,
                     BloomDatabase::class.java,
                     "bloom.db",
-                ).fallbackToDestructiveMigration(true).build().also { instance = it }
+                ).addMigrations(MIGRATION_2_3).build().also { instance = it }
             }
     }
 }
